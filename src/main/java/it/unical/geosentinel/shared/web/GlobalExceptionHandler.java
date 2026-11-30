@@ -245,6 +245,26 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     /**
+     * @return 503 {@code payment-unavailable} con Retry-After di 5 secondi e un detail generico
+     */
+    @ExceptionHandler(PaymentUnavailableException.class)
+    public ResponseEntity<Object> handlePaymentUnavailable(PaymentUnavailableException ex, WebRequest request) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.RETRY_AFTER, "5");
+        return problem(ex, HttpStatus.SERVICE_UNAVAILABLE, ProblemTypes.PAYMENT_UNAVAILABLE, "Payment unavailable",
+                "The payment service is temporarily unavailable. Retry shortly.", headers, request);
+    }
+
+    /**
+     * @return 409 {@code payment-expired}
+     */
+    @ExceptionHandler(PaymentExpiredException.class)
+    public ResponseEntity<Object> handlePaymentExpired(PaymentExpiredException ex, WebRequest request) {
+        return problem(ex, HttpStatus.CONFLICT, ProblemTypes.PAYMENT_EXPIRED, "Payment expired",
+                ex.getMessage(), new HttpHeaders(), request);
+    }
+
+    /**
      * @return 503 {@code identity-provider-unavailable} con Retry-After di 5 secondi e un detail generico
      */
     @ExceptionHandler(IdentityProviderUnavailableException.class)

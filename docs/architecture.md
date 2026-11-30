@@ -115,7 +115,8 @@ mapper).
 | `shared` | Entità auditabile, eccezioni, configurazioni, gestione errori, DTO geografici | nessuna |
 | `identity` | Utenti, ruoli, JWT, refresh token, rate limit, profilo, cancellazione account | `refuge`, `emergency`, `media`, `notification` (pulizia alla cancellazione) |
 | `trail` | Sentieri, POI, segnalazioni di pericolo | nessuna |
-| `refuge` | Rifugi, disponibilità, prenotazioni | nessuna |
+| `refuge` | Rifugi, disponibilità, prenotazioni | `payment` |
+| `payment` | Pagamenti online e rimborsi (Stripe) | nessuna |
 | `maintenance` | Ticket di manutenzione | `trail`, `refuge`, `identity` |
 | `emergency` | SOS, squadre, notifiche, conservazione dei dati | `identity`, `notification` |
 | `media` | Metadati delle foto, storage, verifica del contenuto | `trail` |

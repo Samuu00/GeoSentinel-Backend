@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -20,9 +21,9 @@ import java.util.UUID;
  */
 public interface BookingRepository extends JpaRepository<Booking, UUID>{
     /**
-     * Calcola il massimo numero di ospiti confermati in una singola notte dell'intervallo. La query genera
-     * una riga per ogni notte con {@code generate_series}, somma gli ospiti delle prenotazioni confermate
-     * che la comprendono e prende il valore massimo: è la notte più piena a decidere se c'è posto.
+     * Calcola il massimo numero di ospiti in una singola notte dell'intervallo. La query genera una riga per
+     * ogni notte con {@code generate_series}, somma gli ospiti delle prenotazioni attive (confermate o in
+     * attesa di pagamento) che la comprendono e prende il valore massimo: è la notte più piena a decidere se c'è posto.
      *
      * @param refugeId rifugio
      * @param checkIn  prima notte
@@ -39,7 +40,7 @@ public interface BookingRepository extends JpaRepository<Booking, UUID>{
                     INTERVAL '1 day'
                 ) AS d(night)
                 LEFT JOIN bookings b ON b.refuge_id = :refugeId
-                    AND b.status = 'CONFIRMED'
+                    AND b.status IN ('CONFIRMED', 'PENDING_PAYMENT')
                     AND b.check_in <= d.night
                     AND b.check_out > d.night
                 GROUP BY d.night
@@ -52,14 +53,14 @@ public interface BookingRepository extends JpaRepository<Booking, UUID>{
     );
 
     /**
-     * Ultimo giorno di partenza tra le prenotazioni confermate: indica fin dove controllare l'occupazione
+     * Ultimo giorno di partenza tra le prenotazioni attive: indica fin dove controllare l'occupazione
      * quando il gestore riduce la capacità.
      *
      * @param refugeId rifugio
-     * @return la data, oppure vuoto se non ci sono prenotazioni confermate
+     * @return la data, oppure vuoto se non ci sono prenotazioni attive
      */
-    @Query(value = "SELECT MAX(check_out) FROM bookings WHERE refuge_id = :refugeId AND status = 'CONFIRMED'", nativeQuery = true)
-    Optional<LocalDate> lastConfirmedCheckOut(@Param("refugeId") UUID refugeId);
+    @Query(value = "SELECT MAX(check_out) FROM bookings WHERE refuge_id = :refugeId AND status IN ('CONFIRMED', 'PENDING_PAYMENT')", nativeQuery = true)
+    Optional<LocalDate> lastActiveCheckOut(@Param("refugeId") UUID refugeId);
 
     /**
      * Cerca una prenotazione solo tra quelle dell'utente, così una prenotazione altrui risulta inesistente.
@@ -84,27 +85,26 @@ public interface BookingRepository extends JpaRepository<Booking, UUID>{
      */
     Page<Booking> findByUserId(UUID userId, Pageable pageable);
     /**
-     * Prenotazioni di un utente in uno stato con arrivo a partire da una data, usate per annullare quelle
-     * future alla cancellazione dell'account.
+     * Prenotazioni di un utente in certi stati, usate per annullare quelle future alla cancellazione
+     * dell'account.
      *
-     * @param userId utente
-     * @param status stato cercato
-     * @param from   prima data di arrivo inclusa
+     * @param userId   utente
+     * @param statuses stati cercati
      * @return le prenotazioni trovate
      */
-    List<Booking> findByUserIdAndStatusAndCheckInGreaterThanEqual(UUID userId, BookingStatus status, LocalDate from);
+    List<Booking> findByUserIdAndStatusIn(UUID userId, Collection<BookingStatus> statuses);
     /**
-     * Conta le prenotazioni di un utente in uno stato con partenza successiva a una data, cioè non ancora
+     * Conta le prenotazioni di un utente in certi stati con partenza successiva a una data, cioè non ancora
      * concluse. Serve al limite di prenotazioni attive per utente controllato in RefugeBookingService.
      *
-     * @param userId utente
-     * @param status stato cercato
-     * @param date   data di riferimento
+     * @param userId   utente
+     * @param statuses stati cercati
+     * @param date     data di riferimento
      * @return il numero di prenotazioni
      */
-    long countByUserIdAndStatusAndCheckOutAfter(UUID userId, BookingStatus status, LocalDate date);
+    long countByUserIdAndStatusInAndCheckOutAfter(UUID userId, Collection<BookingStatus> statuses, LocalDate date);
     /**
-     * Prenotazioni confermate che hanno almeno una notte nell'intervallo indicato, ordinate per arrivo.
+     * Prenotazioni attive che hanno almeno una notte nell'intervallo indicato, ordinate per arrivo.
      *
      * @param refugeId rifugio
      * @param from     primo giorno dell'intervallo
@@ -114,7 +114,7 @@ public interface BookingRepository extends JpaRepository<Booking, UUID>{
     @Query(value = """
             SELECT b.* FROM bookings b
             WHERE b.refuge_id = :refugeId
-              AND b.status = 'CONFIRMED'
+              AND b.status IN ('CONFIRMED', 'PENDING_PAYMENT')
               AND b.check_in < :to
               AND b.check_out > :from
             ORDER BY b.check_in ASC

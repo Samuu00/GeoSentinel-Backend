@@ -48,12 +48,18 @@ import java.util.TreeSet;
                         Enterprise Outdoor Emergency and Trail Management System API
 
                         ## Retry contract
-                        - `429 rate-limit-exceeded`, `409 resource-busy` and `503 storage-unavailable` carry a \
+                        - `429 rate-limit-exceeded`, `409 resource-busy`, `503 storage-unavailable` and `503 payment-unavailable` carry a \
                         `Retry-After` header (seconds): wait at least that long before retrying. Other 4xx are not retried unchanged (on `401` refresh the tokens first, then retry once).
                         - `Idempotency-Key` (required on `createBooking`, optional on `raiseSos`): generate one UUID per user \
                         action and persist it until the action gets a definitive response, also across app restarts. \
                         Every retry of the same action reuses the same key: the server answers `200` with the resource \
                         already created. A new key means a new action.
+
+                        ## Online payment contract
+                        `createBooking` may answer with status `PENDING_PAYMENT`: open `checkoutUrl` in the system browser (never in a \
+                        web view) before `paymentExpiresAt`. The page returns to `geosentinel://payments/return`, which confirms \
+                        nothing: call `syncBookingPayment` until the status is `CONFIRMED` or `CANCELLED`. If `checkoutUrl` is null, \
+                        `syncBookingPayment` creates it. Cancelling a booking with `paidOnline` refunds it; on `503` retry the cancellation.
 
                         ## Refresh contract
                         - Send at most one `refreshTokens` request at a time (e.g. Ktor `Auth` plugin, `bearer { refreshTokens { } }`).

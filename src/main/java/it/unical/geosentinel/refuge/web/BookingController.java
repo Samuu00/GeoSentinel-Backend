@@ -12,6 +12,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import it.unical.geosentinel.refuge.web.dto.RefugeMapper;
 import jakarta.validation.Valid;
 import it.unical.geosentinel.identity.infrastructure.security.CurrentUser;
+import it.unical.geosentinel.refuge.application.BookingCheckoutService;
 import it.unical.geosentinel.refuge.application.RefugeBookingService;
 import it.unical.geosentinel.refuge.application.dto.RefugeBookingCommands.BookingResult;
 import it.unical.geosentinel.refuge.web.dto.BookingDtos.BookingResponse;
@@ -53,16 +54,20 @@ public class BookingController {
     private static final Set<String> SORTABLE_FIELDS = Set.of("checkIn", "checkOut", "createdAt");
 
     private final RefugeBookingService refugeBookingService;
+    private final BookingCheckoutService bookingCheckoutService;
     private final CurrentUser currentUser;
     private final RefugeMapper refugeMapper;
 
     /**
      * @param refugeBookingService service dei rifugi e delle prenotazioni
+     * @param bookingCheckoutService prenotazione e annullamento con il pagamento
      * @param currentUser          accesso all'utente autenticato
      * @param refugeMapper         mapper tra DTO REST e oggetti del service
      */
-    public BookingController(RefugeBookingService refugeBookingService, CurrentUser currentUser, RefugeMapper refugeMapper) {
+    public BookingController(RefugeBookingService refugeBookingService, BookingCheckoutService bookingCheckoutService,
+                             CurrentUser currentUser, RefugeMapper refugeMapper) {
         this.refugeBookingService = refugeBookingService;
+        this.bookingCheckoutService = bookingCheckoutService;
         this.currentUser = currentUser;
         this.refugeMapper = refugeMapper;
     }
@@ -97,7 +102,7 @@ public class BookingController {
             @RequestHeader("Idempotency-Key") UUID idempotencyKey
     ) {
         UUID userId = currentUser.getRequiredUserId();
-        BookingResult result = refugeBookingService.book(userId, idempotencyKey, refugeMapper.toCommand(request));
+        BookingResult result = bookingCheckoutService.book(userId, idempotencyKey, refugeMapper.toCommand(request));
         BookingResponse body = refugeMapper.toResponse(result.booking());
 
         // Ritentativo con la stessa chiave: 200 con la prenotazione esistente, nessuna seconda creazione.
@@ -142,15 +147,30 @@ public class BookingController {
     }
 
     /**
+     * Allinea con il provider una prenotazione in attesa di pagamento. L'app la chiama al ritorno dalla pagina di
+     * pagamento: il ritorno da solo non conferma niente.
+     *
      * @param id identificativo della prenotazione
-     * @return 204; 404 se non esiste o è di un altro utente; 422 se il giorno di arrivo è passato
+     * @return 200 con la prenotazione; 404 se non esiste o è di un altro utente; 503 se il provider non risponde
+     */
+    @PostMapping("/{id}/payment/sync")
+    @Operation(operationId = "syncBookingPayment", summary = "Refresh the payment status of a booking", security = @SecurityRequirement(name = "bearerAuth"))
+    public ResponseEntity<BookingResponse> syncBookingPayment(@PathVariable UUID id) {
+        UUID userId = currentUser.getRequiredUserId();
+        return ResponseEntity.ok(refugeMapper.toResponse(bookingCheckoutService.syncPayment(userId, id)));
+    }
+
+    /**
+     * @param id identificativo della prenotazione
+     * @return 204; 404 se non esiste o è di un altro utente; 422 se il giorno di arrivo è passato; 503 se il
+     *         provider di pagamento non risponde (la chiusura resta registrata e si completa da sola)
      */
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT) // solo per la documentazione OpenAPI: a runtime lo status lo decide la ResponseEntity
-    @Operation(operationId = "cancelBooking", summary = "Cancel a confirmed booking", security = @SecurityRequirement(name = "bearerAuth"))
+    @Operation(operationId = "cancelBooking", summary = "Cancel a booking, refunding it if it was paid online", security = @SecurityRequirement(name = "bearerAuth"))
     public ResponseEntity<Void> cancelBooking(@PathVariable UUID id){
         UUID userId = currentUser.getRequiredUserId();
-        refugeBookingService.cancel(userId, id);
+        bookingCheckoutService.cancel(userId, id);
         return ResponseEntity.noContent().build();
     }
 

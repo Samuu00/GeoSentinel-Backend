@@ -14,6 +14,7 @@ import it.unical.geosentinel.identity.infrastructure.persistence.UserIdentityRep
 import it.unical.geosentinel.identity.infrastructure.persistence.UserRepository;
 import it.unical.geosentinel.media.application.MediaService;
 import it.unical.geosentinel.notification.application.DeviceService;
+import it.unical.geosentinel.payment.application.PaymentService;
 import it.unical.geosentinel.refuge.application.RefugeBookingService;
 import it.unical.geosentinel.shared.domain.exception.AccountManagedException;
 import it.unical.geosentinel.shared.domain.exception.ResourceNotFoundException;
@@ -39,6 +40,7 @@ public class UserAccountService {
     private final PasswordResetTokenRepository passwordResetTokens;
     private final TokenBlacklist tokenBlacklist;
     private final RefugeBookingService refugeBookingService;
+    private final PaymentService paymentService;
     private final SosService sosService;
     private final MediaService mediaService;
     private final DeviceService deviceService;
@@ -53,6 +55,7 @@ public class UserAccountService {
             PasswordResetTokenRepository passwordResetTokens,
             TokenBlacklist tokenBlacklist,
             RefugeBookingService refugeBookingService,
+            PaymentService paymentService,
             SosService sosService,
             MediaService mediaService,
             DeviceService deviceService,
@@ -66,6 +69,7 @@ public class UserAccountService {
         this.passwordResetTokens = passwordResetTokens;
         this.tokenBlacklist = tokenBlacklist;
         this.refugeBookingService = refugeBookingService;
+        this.paymentService = paymentService;
         this.sosService = sosService;
         this.mediaService = mediaService;
         this.deviceService = deviceService;
@@ -139,6 +143,8 @@ public class UserAccountService {
         Instant now = clock.instant();
         refreshTokenRepository.revokeAllOfUser(userId, now);
         refugeBookingService.cancelAllFutureOf(userId);
+        // Dopo le prenotazioni, che ne chiedono la chiusura: rimborsi e chiusure li fa il job dopo il commit
+        paymentService.deleteAllOf(userId);
         sosService.cancelActiveOf(userId);
         deviceService.deleteAllOf(userId);
         // Le identità esterne si tolgono con l'account: altrimenti lo stesso account Google riaprirebbe

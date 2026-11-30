@@ -4,6 +4,7 @@
 package it.unical.geosentinel.refuge;
 
 import it.unical.geosentinel.identity.infrastructure.security.CurrentUser;
+import it.unical.geosentinel.refuge.application.BookingCheckoutService;
 import it.unical.geosentinel.refuge.application.RefugeBookingService;
 import it.unical.geosentinel.refuge.web.BookingController;
 import it.unical.geosentinel.refuge.web.dto.RefugeMapper;
@@ -33,7 +34,7 @@ class BookingControllerTest {
 
     /** MockMvc con il solo controller e il gestore globale degli errori, che produce le risposte ProblemDetail. */
     private final MockMvc mvc = MockMvcBuilders
-            .standaloneSetup(new BookingController(mock(RefugeBookingService.class), mock(CurrentUser.class),
+            .standaloneSetup(new BookingController(mock(RefugeBookingService.class), mock(BookingCheckoutService.class), mock(CurrentUser.class),
                     mock(RefugeMapper.class)))
             .setControllerAdvice(new GlobalExceptionHandler(Clock.systemUTC()))
             .build();

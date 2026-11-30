@@ -6,6 +6,10 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
 ## [Non rilasciato]
 
 ### Aggiunto
+- Pagamenti online dei rifugi con Stripe in modalità di test (M11, migrazione V19, ADR-0029), spenti di default
+  (`PAYMENTS_ENABLED`). Stato `PENDING_PAYMENT`, `POST /bookings/{id}/payment/sync` (`syncBookingPayment`),
+  `checkoutUrl`, `paymentExpiresAt` e `paidOnline` in `BookingResponse`, `onlinePayment` in `RefugeResponse`, rimborso
+  all'annullamento, errori `payment-unavailable` (503) e `payment-expired` (409).
 - Prezzo dei rifugi (M10, migrazione V18): `PATCH /refuges/{id}/price` (`updateRefugePrice`, gestore del rifugio o
   `ADMIN`) imposta il prezzo a persona per notte in centesimi di euro (0–100000, `null` lo toglie). `RefugeResponse`
   ha `pricePerNightCents`, `BookingResponse` ha `totalPriceCents` (prezzo × notti × ospiti, copiato alla

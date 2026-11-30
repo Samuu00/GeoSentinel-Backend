@@ -76,6 +76,7 @@ public class RefugeDtos {
      * @param phone       telefono, può essere {@code null}
      * @param amenities   servizi, sempre presente (eventualmente vuota) e nell'ordine dell'enum
      * @param pricePerNightCents prezzo a persona per notte in centesimi di euro, {@code null} se non impostato
+     * @param onlinePayment {@code true} se una prenotazione si paga online con carta, altrimenti si paga in rifugio
      */
     public record RefugeResponse(
             @Schema(requiredMode = REQUIRED) UUID id,
@@ -88,7 +89,8 @@ public class RefugeDtos {
             String season,
             String phone,
             @Schema(requiredMode = REQUIRED) List<RefugeAmenity> amenities,
-            Integer pricePerNightCents
+            Integer pricePerNightCents,
+            @Schema(requiredMode = REQUIRED) boolean onlinePayment
     ) {}
     /**
      * Corpo della richiesta di modifica dei posti letto.

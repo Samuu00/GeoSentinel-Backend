@@ -138,22 +138,49 @@ public class Booking extends AuditableEntity{
                 && this.checkOut.equals(checkOut) && this.guests == guests;
     }
 
+    /** Mette la prenotazione appena creata in attesa del pagamento online. */
+    public void awaitPayment() {
+        this.status = BookingStatus.PENDING_PAYMENT;
+    }
+
+    /** Conferma la prenotazione pagata; non fa nulla se non era in attesa. */
+    public void confirmPayment() {
+        if (this.status == BookingStatus.PENDING_PAYMENT) {
+            this.status = BookingStatus.CONFIRMED;
+        }
+    }
+
+    /** Annulla la prenotazione perché il pagamento è scaduto o è stato rimborsato, senza guardare la data. */
+    public void cancelAfterPaymentClosed() {
+        this.status = BookingStatus.CANCELLED;
+    }
+
     /**
      * Annulla la prenotazione. L'operazione è idempotente: su una prenotazione già annullata non fa nulla.
-     * Si può annullare fino al giorno di arrivo compreso, non dopo.
      *
      * @param now istante corrente, fornito dal service
      * @throws BusinessRuleViolationException se il giorno di arrivo è già passato
      */
     public void cancel(Instant now) {
+        requireCancellable(now);
+        this.status = BookingStatus.CANCELLED;
+    }
+
+    /**
+     * Controlla che si possa annullare: una prenotazione confermata solo fino al giorno di arrivo compreso, una
+     * in attesa di pagamento sempre, perché nessuno ha ancora un posto.
+     *
+     * @param now istante corrente, fornito dal service
+     * @throws BusinessRuleViolationException se il giorno di arrivo è già passato
+     */
+    public void requireCancellable(Instant now) {
         Objects.requireNonNull(now, "now cannot be null");
-        if (this.status == BookingStatus.CANCELLED) return;
+        if (this.status != BookingStatus.CONFIRMED) return;
         // La data si ricava da now (che viene dal Clock UTC del service) e non da LocalDate.now(): così il
         // metodo è testabile e non dipende dal fuso orario della JVM.
         if (LocalDate.ofInstant(now, ZoneOffset.UTC).isAfter(this.checkIn)) {
             throw new BusinessRuleViolationException("Cannot cancel a booking after the check-in date has started");
         }
-        this.status = BookingStatus.CANCELLED;
     }
 
     public Refuge getRefuge() { return refuge; }

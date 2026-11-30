@@ -114,6 +114,10 @@ prenotazione ne copia il totale (prezzo × notti × ospiti) e lo conserva anche 
 Il `totalPriceCents` della disponibilità è una stima al prezzo attuale. `null` vuol dire nessun prezzo (si paga in
 rifugio).
 
+Se il rifugio ha `onlinePayment` (M11) la prenotazione nasce `PENDING_PAYMENT`: l'app apre `checkoutUrl` nel browser di
+sistema e al ritorno chiama `POST /bookings/{id}/payment/sync` finché lo stato è `CONFIRMED` o `CANCELLED`. Annullare una
+prenotazione con `paidOnline` la rimborsa; con 503 `payment-unavailable` la prenotazione resta com'era e si ritenta.
+
 Una risorsa che non si può vedere risponde 404, non 403, così l'API non rivela che esiste. Vale per
 prenotazioni, SOS e media di altri utenti e per le segnalazioni rifiutate.
 

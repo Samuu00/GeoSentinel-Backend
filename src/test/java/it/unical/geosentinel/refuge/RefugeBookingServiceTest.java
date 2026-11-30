@@ -3,6 +3,7 @@
 // crea una seconda prenotazione) e i permessi per modificare i posti letto di un rifugio.
 package it.unical.geosentinel.refuge;
 
+import it.unical.geosentinel.payment.application.PaymentService;
 import it.unical.geosentinel.refuge.application.RefugeBookingService;
 import it.unical.geosentinel.refuge.application.dto.RefugeBookingCommands.BookingCommand;
 import it.unical.geosentinel.refuge.application.dto.RefugeBookingCommands.BookingResult;
@@ -57,7 +58,7 @@ class RefugeBookingServiceTest {
 
     /** Servizio sotto test, con l'orologio fermo a qualche giorno prima dell'arrivo. */
     private final RefugeBookingService service = new RefugeBookingService(refuges, bookings,
-            Clock.fixed(Instant.parse("2026-10-01T00:00:00Z"), ZoneOffset.UTC), mock(GeometryMapper.class));
+            Clock.fixed(Instant.parse("2026-10-01T00:00:00Z"), ZoneOffset.UTC), mock(GeometryMapper.class), mock(PaymentService.class));
 
     /** Id assegnato al rifugio di prova. */
     private final UUID refugeId = UUID.randomUUID();

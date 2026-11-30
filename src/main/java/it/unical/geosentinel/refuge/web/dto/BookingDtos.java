@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import it.unical.geosentinel.refuge.domain.BookingStatus;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 
@@ -51,6 +52,10 @@ public class BookingDtos {
      * @param status   stato
      * @param totalPriceCents totale in centesimi copiato al momento della prenotazione, {@code null} se il
      *                        rifugio non aveva un prezzo
+     * @param checkoutUrl      pagina di pagamento da aprire nel browser, solo con stato {@code PENDING_PAYMENT};
+     *                         {@code null} se la pagina non è ancora stata creata
+     * @param paymentExpiresAt scadenza del pagamento, solo con stato {@code PENDING_PAYMENT}
+     * @param paidOnline       {@code true} se è stata pagata online; se è annullata, è stata o sarà rimborsata
      */
     public record BookingResponse(
             @Schema(requiredMode = REQUIRED) UUID id,
@@ -60,6 +65,9 @@ public class BookingDtos {
             @Schema(requiredMode = REQUIRED) LocalDate checkOut,
             @Schema(requiredMode = REQUIRED) int guests,
             @Schema(requiredMode = REQUIRED) BookingStatus status,
-            Integer totalPriceCents
+            Integer totalPriceCents,
+            String checkoutUrl,
+            Instant paymentExpiresAt,
+            @Schema(requiredMode = REQUIRED) boolean paidOnline
     ) {}
 }

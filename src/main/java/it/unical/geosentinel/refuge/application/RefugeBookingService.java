@@ -4,6 +4,13 @@
 // superata da richieste concorrenti.
 package it.unical.geosentinel.refuge.application;
 
+import it.unical.geosentinel.payment.application.PaymentClosedEvent;
+import it.unical.geosentinel.payment.application.PaymentService;
+import it.unical.geosentinel.payment.application.PaymentSucceededEvent;
+import it.unical.geosentinel.payment.application.dto.PaymentView;
+import it.unical.geosentinel.payment.domain.PaymentStatus;
+import it.unical.geosentinel.payment.domain.PaymentTarget;
+import it.unical.geosentinel.payment.domain.PaymentTargetType;
 import it.unical.geosentinel.refuge.application.dto.RefugeBookingCommands.AvailabilityView;
 import it.unical.geosentinel.refuge.application.dto.RefugeBookingCommands.BookingCommand;
 import it.unical.geosentinel.refuge.application.dto.RefugeBookingCommands.BookingResult;
@@ -20,11 +27,13 @@ import it.unical.geosentinel.shared.domain.exception.CapacityExceededException;
 import it.unical.geosentinel.shared.domain.exception.IdempotencyKeyReusedException;
 import it.unical.geosentinel.shared.domain.exception.ResourceNotFoundException;
 import it.unical.geosentinel.shared.web.geo.GeometryMapper;
+import org.springframework.context.event.EventListener;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
@@ -36,7 +45,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Logica applicativa dei rifugi e delle prenotazioni, con l'idempotenza delle prenotazioni e i
@@ -56,24 +67,29 @@ public class RefugeBookingService {
      * per mesi, dato che nessuna API permette di liberare i posti prenotati da altri.
      */
     static final int MAX_ACTIVE_BOOKINGS_PER_USER = 5;
+    /** Stati che occupano posti letto e contano nel limite per utente. */
+    private static final Set<BookingStatus> ACTIVE_STATUSES = Set.of(BookingStatus.CONFIRMED, BookingStatus.PENDING_PAYMENT);
 
     private final RefugeRepository refugeRepository;
     private final BookingRepository bookingRepository;
     private final Clock clock;
     private final GeometryMapper geometryMapper;
+    private final PaymentService paymentService;
 
     /**
      * @param refugeRepository  repository dei rifugi
      * @param bookingRepository repository delle prenotazioni
      * @param clock             orologio dell'applicazione, per la data di oggi
      * @param geometryMapper    conversione delle geometrie nei DTO
+     * @param paymentService    pagamenti online
      */
     public RefugeBookingService(RefugeRepository refugeRepository, BookingRepository bookingRepository, Clock clock,
-                                GeometryMapper geometryMapper) {
+                                GeometryMapper geometryMapper, PaymentService paymentService) {
         this.refugeRepository = refugeRepository;
         this.bookingRepository = bookingRepository;
         this.clock = clock;
         this.geometryMapper = geometryMapper;
+        this.paymentService = paymentService;
     }
 
     /**
@@ -103,7 +119,9 @@ public class RefugeBookingService {
     /**
      * Prenota posti letto in un rifugio. Il rifugio viene letto con {@code SELECT ... FOR UPDATE}, che
      * serializza le prenotazioni dello stesso rifugio: con una lettura normale due richieste potrebbero
-     * vedere la stessa occupazione e prenotare entrambe, superando la capacità.
+     * vedere la stessa occupazione e prenotare entrambe, superando la capacità. Se si paga online la
+     * prenotazione nasce in attesa di pagamento; la pagina di pagamento la apre dopo il commit
+     * {@link BookingCheckoutService}, perché qui il rifugio è bloccato.
      *
      * @param userId         utente autenticato
      * @param idempotencyKey chiave di idempotenza inviata dal client
@@ -131,14 +149,14 @@ public class RefugeBookingService {
             if (!previous.isSameRequest(cmd.refugeId(), cmd.checkIn(), cmd.checkOut(), cmd.guests())) {
                 throw new IdempotencyKeyReusedException();
             }
-            return new BookingResult(BookingView.from(previous), false);
+            return new BookingResult(view(previous), false);
         }
 
         validateBookingDates(cmd.checkIn(), cmd.checkOut());
         // Limite noto: il lock è sul rifugio e non sull'utente, quindi richieste simultanee dello stesso
         // utente su rifugi diversi possono superare il tetto di qualche unità. Se diventasse un problema
         // servirebbe un lock per utente.
-        if (bookingRepository.countByUserIdAndStatusAndCheckOutAfter(userId, BookingStatus.CONFIRMED, LocalDate.now(clock))
+        if (bookingRepository.countByUserIdAndStatusInAndCheckOutAfter(userId, ACTIVE_STATUSES, LocalDate.now(clock))
                 >= MAX_ACTIVE_BOOKINGS_PER_USER) {
             throw new BusinessRuleViolationException("Too many active bookings: at most " + MAX_ACTIVE_BOOKINGS_PER_USER);
         }
@@ -150,26 +168,41 @@ public class RefugeBookingService {
         }
 
         Booking booking = Booking.create(refuge, userId, idempotencyKey, cmd.checkIn(), cmd.checkOut(), cmd.guests());
-        return new BookingResult(BookingView.from(bookingRepository.save(booking)), true);
+        boolean payable = paymentService.isPayable(booking.getTotalPriceCents());
+        if (payable) {
+            booking.awaitPayment();
+        }
+        Booking saved = bookingRepository.save(booking);
+        if (payable) {
+            paymentService.register(userId, PaymentTarget.refugeBooking(saved.getId()), saved.getTotalPriceCents());
+        }
+        return new BookingResult(view(saved), true);
     }
 
     /**
      * Annulla le prenotazioni future di un utente, durante la cancellazione dell'account. Riguarda solo
-     * quelle non ancora iniziate (arrivo da oggi in poi, in UTC come in Booking.cancel): quelle in corso o
-     * passate restano, perché sono storico e non posti da liberare.
+     * quelle non ancora iniziate (arrivo da oggi in poi, in UTC come in Booking.cancel) e quelle in attesa di
+     * pagamento: le altre restano, perché sono storico e non posti da liberare. I pagamenti si chiudono o si
+     * rimborsano dopo il commit, con il job.
      *
      * @param userId utente da cancellare
      */
     @Transactional
     public void cancelAllFutureOf(UUID userId) {
         Instant now = Instant.now(clock);
-        bookingRepository.findByUserIdAndStatusAndCheckInGreaterThanEqual(
-                        userId, BookingStatus.CONFIRMED, LocalDate.ofInstant(now, ZoneOffset.UTC))
-                .forEach(booking -> booking.cancel(now));
+        LocalDate today = LocalDate.ofInstant(now, ZoneOffset.UTC);
+        List<Booking> toCancel = bookingRepository.findByUserIdAndStatusIn(userId, ACTIVE_STATUSES).stream()
+                .filter(b -> b.getStatus() == BookingStatus.PENDING_PAYMENT || !b.getCheckIn().isBefore(today))
+                .toList();
+        // Prima i pagamenti e poi le prenotazioni, come ovunque (PaymentService).
+        paymentService.requestClose(PaymentTargetType.REFUGE_BOOKING, toCancel.stream().map(Booking::getId).toList());
+        // Se una era appena passata a CONFIRMED va annullata lo stesso: il suo pagamento ora si rimborsa.
+        toCancel.forEach(Booking::cancelAfterPaymentClosed);
     }
 
     /**
-     * Annulla una prenotazione dell'utente.
+     * Annulla una prenotazione dell'utente. Se ha un pagamento aperto qui si chiede solo di chiuderlo: la
+     * prenotazione si annulla quando il provider conferma (vedi {@link BookingCheckoutService#cancel}).
      *
      * @param userId    utente autenticato
      * @param bookingId prenotazione da annullare
@@ -181,7 +214,49 @@ public class RefugeBookingService {
         // Si risponde 404 anche se la prenotazione è di un altro utente: un 403 o un 422 rivelerebbero che esiste.
         Booking booking = bookingRepository.findByIdAndUserId(bookingId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking", bookingId));
-        booking.cancel(Instant.now(clock));
+        Instant now = Instant.now(clock);
+        PaymentView payment = paymentOf(booking);
+        if (payment == null || payment.status() == PaymentStatus.EXPIRED || payment.status() == PaymentStatus.REFUNDED) {
+            booking.cancel(now);
+        } else if (payment.status() != PaymentStatus.CLOSING) {
+            booking.requireCancellable(now);
+            paymentService.requestClose(PaymentTargetType.REFUGE_BOOKING, List.of(bookingId));
+        }
+    }
+
+    /** Conferma la prenotazione pagata, nella transazione che registra l'incasso. */
+    @EventListener
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void onPaymentSucceeded(PaymentSucceededEvent event) {
+        ifRefugeBooking(event.target(), Booking::confirmPayment);
+    }
+
+    /** Annulla la prenotazione il cui pagamento è scaduto o è stato rimborsato, nella stessa transazione. */
+    @EventListener
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void onPaymentClosed(PaymentClosedEvent event) {
+        ifRefugeBooking(event.target(), Booking::cancelAfterPaymentClosed);
+    }
+
+    private void ifRefugeBooking(PaymentTarget target, Consumer<Booking> change) {
+        if (target.type() == PaymentTargetType.REFUGE_BOOKING) {
+            bookingRepository.findById(target.id()).ifPresent(change);
+        }
+    }
+
+    private PaymentView paymentOf(Booking booking) {
+        if (booking.getTotalPriceCents() == null) {
+            return null;
+        }
+        return paymentService.viewsOf(PaymentTargetType.REFUGE_BOOKING, List.of(booking.getId())).get(booking.getId());
+    }
+
+    private RefugeView view(Refuge refuge) {
+        return RefugeView.from(refuge, geometryMapper, paymentService.isPayable(refuge.getPricePerNightCents()));
+    }
+
+    private BookingView view(Booking booking) {
+        return BookingView.from(booking, paymentOf(booking));
     }
 
     /**
@@ -193,7 +268,7 @@ public class RefugeBookingService {
     @Transactional(readOnly = true)
     public BookingView getBooking(UUID userId, UUID bookingId) {
         // 404 anche per una prenotazione altrui, come in cancel.
-        return BookingView.from(bookingRepository.findByIdAndUserId(bookingId, userId)
+        return view(bookingRepository.findByIdAndUserId(bookingId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking", bookingId)));
     }
 
@@ -247,7 +322,7 @@ public class RefugeBookingService {
      */
     @Transactional(readOnly = true)
     public RefugeView getRefuge(UUID refugeId){
-        return RefugeView.from(getRefugeOrThrow(refugeId), geometryMapper);
+        return view(getRefugeOrThrow(refugeId));
     }
     /**
      * Restituisce l'entità del rifugio per le altre feature (ad esempio la manutenzione), che non usano il
@@ -279,7 +354,7 @@ public class RefugeBookingService {
         int boundedLimit = Math.max(1, Math.min(limit, 50));
         return refugeRepository.findNearby(lon, lat, radius, boundedLimit)
                 .stream()
-                .map(r -> RefugeView.from(r, geometryMapper))
+                .map(r -> view(r))
                 .toList();
     }
 
@@ -290,7 +365,10 @@ public class RefugeBookingService {
      */
     @Transactional(readOnly = true)
     public Page<BookingView> getUserBookings(UUID userId, Pageable pageable){
-        return bookingRepository.findByUserId(userId, pageable).map(BookingView::from);
+        Page<Booking> page = bookingRepository.findByUserId(userId, pageable);
+        Map<UUID, PaymentView> payments = paymentService.viewsOf(PaymentTargetType.REFUGE_BOOKING,
+                page.getContent().stream().map(Booking::getId).toList());
+        return page.map(b -> BookingView.from(b, payments.get(b.getId())));
     }
 
     /**
@@ -304,7 +382,7 @@ public class RefugeBookingService {
     public RefugeView createRefuge(CreateRefugeCommand cmd){
         Refuge refuge = new Refuge(cmd.name(), cmd.location(), cmd.capacity(), cmd.managerId());
         refuge.describe(cmd.description(), cmd.altitudeM(), cmd.season(), cmd.phone(), cmd.amenities());
-        return RefugeView.from(refugeRepository.save(refuge), geometryMapper);
+        return view(refugeRepository.save(refuge));
     }
 
     /**
@@ -333,7 +411,7 @@ public class RefugeBookingService {
         // La capacità non può scendere sotto gli ospiti già confermati in una qualsiasi notte da stanotte in
         // poi (409). Il controllo avviene sotto il lock del rifugio.
         LocalDate today = LocalDate.now(clock);
-        bookingRepository.lastConfirmedCheckOut(refugeId)
+        bookingRepository.lastActiveCheckOut(refugeId)
                 .filter(lastCheckOut -> lastCheckOut.isAfter(today))
                 .ifPresent(lastCheckOut -> {
                     int occupancy = bookingRepository.maxNightlyOccupancy(refugeId, today, lastCheckOut);
@@ -342,7 +420,7 @@ public class RefugeBookingService {
                     }
                 });
         refuge.changeCapacity(capacity);
-        return RefugeView.from(refuge, geometryMapper);
+        return view(refuge);
     }
 
     /**
@@ -369,6 +447,6 @@ public class RefugeBookingService {
             throw new AccessDeniedException("Only the refuge manager can change its price");
         }
         refuge.changePrice(pricePerNightCents);
-        return RefugeView.from(refuge, geometryMapper);
+        return view(refuge);
     }
 }

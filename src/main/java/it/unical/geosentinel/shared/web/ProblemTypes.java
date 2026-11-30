@@ -70,6 +70,11 @@ public final class ProblemTypes {
     /** 409: verifica in due passaggi già attiva. */
     public static final URI MFA_ALREADY_ENABLED = URI.create(BASE_URL + "mfa-already-enabled");
 
+    /** 503: provider di pagamento non raggiungibile, si può ritentare dopo Retry-After. */
+    public static final URI PAYMENT_UNAVAILABLE = URI.create(BASE_URL + "payment-unavailable");
+    /** 409: il tempo per pagare la prenotazione è scaduto. */
+    public static final URI PAYMENT_EXPIRED = URI.create(BASE_URL + "payment-expired");
+
     /** Costruttore privato: la classe contiene solo costanti. */
     private ProblemTypes() {
     }

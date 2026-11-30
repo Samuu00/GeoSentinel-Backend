@@ -2,6 +2,7 @@
 // di prenotazione e le viste restituite dal service, che non contengono entità né geometrie JTS.
 package it.unical.geosentinel.refuge.application.dto;
 
+import it.unical.geosentinel.payment.application.dto.PaymentView;
 import it.unical.geosentinel.refuge.domain.Booking;
 import it.unical.geosentinel.refuge.domain.BookingStatus;
 import it.unical.geosentinel.refuge.domain.Refuge;
@@ -10,6 +11,7 @@ import it.unical.geosentinel.shared.web.geo.GeoPointDto;
 import it.unical.geosentinel.shared.web.geo.GeometryMapper;
 import org.locationtech.jts.geom.Point;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +73,7 @@ public class RefugeBookingCommands {
      * @param phone       telefono
      * @param amenities   servizi, nell'ordine dell'enum
      * @param pricePerNightCents prezzo a persona per notte in centesimi, {@code null} se non impostato
+     * @param onlinePayment      {@code true} se una prenotazione si paga online con carta
      */
     public record RefugeView(
             UUID id,
@@ -83,19 +86,21 @@ public class RefugeBookingCommands {
             String season,
             String phone,
             List<RefugeAmenity> amenities,
-            Integer pricePerNightCents
+            Integer pricePerNightCents,
+            boolean onlinePayment
     ) {
         /**
          * Costruisce la vista a partire dall'entità.
          *
          * @param r   rifugio
          * @param geo mapper delle geometrie
+         * @param onlinePayment se si paga online
          * @return la vista
          */
-        public static RefugeView from(Refuge r, GeometryMapper geo) {
+        public static RefugeView from(Refuge r, GeometryMapper geo, boolean onlinePayment) {
             return new RefugeView(r.getId(), r.getName(), geo.toDto(r.getLocation()), r.getCapacity(), r.getManagerId(),
                     r.getDescription(), r.getAltitudeM(), r.getSeason(), r.getPhone(), List.copyOf(r.getAmenities()),
-                    r.getPricePerNightCents());
+                    r.getPricePerNightCents(), onlinePayment);
         }
     }
     /**
@@ -109,6 +114,9 @@ public class RefugeBookingCommands {
      * @param guests   numero di ospiti
      * @param status   stato
      * @param totalPriceCents totale copiato alla prenotazione, {@code null} se il rifugio non aveva un prezzo
+     * @param checkoutUrl      pagina di pagamento, solo se la prenotazione è in attesa di pagamento
+     * @param paymentExpiresAt scadenza del pagamento, solo se la prenotazione è in attesa di pagamento
+     * @param paidOnline       {@code true} se è stata pagata online, anche se poi rimborsata
      */
     public record BookingView(
             UUID id,
@@ -118,13 +126,18 @@ public class RefugeBookingCommands {
             LocalDate checkOut,
             int guests,
             BookingStatus status,
-            Integer totalPriceCents
+            Integer totalPriceCents,
+            String checkoutUrl,
+            Instant paymentExpiresAt,
+            boolean paidOnline
     ) {
         /**
-         * @param b prenotazione
+         * @param b       prenotazione
+         * @param payment il suo pagamento, {@code null} se non si paga online
          * @return la vista
          */
-        public static BookingView from(Booking b) {
+        public static BookingView from(Booking b, PaymentView payment) {
+            boolean awaiting = payment != null && b.getStatus() == BookingStatus.PENDING_PAYMENT;
             return new BookingView(
                     b.getId(),
                     b.getRefuge().getId(),
@@ -133,7 +146,10 @@ public class RefugeBookingCommands {
                     b.getCheckOut(),
                     b.getGuests(),
                     b.getStatus(),
-                    b.getTotalPriceCents()
+                    b.getTotalPriceCents(),
+                    awaiting ? payment.checkoutUrl() : null,
+                    awaiting ? payment.expiresAt() : null,
+                    payment != null && payment.paid()
             );
         }
     }

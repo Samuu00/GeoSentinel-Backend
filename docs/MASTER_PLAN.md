@@ -1365,12 +1365,18 @@ PATCH /api/v1/refuges/{id}/price   { "pricePerNightCents": 3500 }   operationId 
 > - `spring.jackson.deserialization.accept-float-as-int=false`: `35.99` in un campo intero dà 400 invece di 35 (bug
 >   trovato in review, `RefugePriceIT`);
 > - provata sull'emulatore con l'app (M12 del piano mobile) il 28/11.
-> - Da fare nell'app (M12 del piano mobile): rigenerare il client, mostrare prezzo e totale.
 
 ---
 
 ### Milestone 11 — Pagamenti online (Stripe, poi PayPal)
 
+> **Fatta il 30/11 con Stripe** (scritta da Claude su richiesta; PayPal resta da fare). Dove questa sezione e
+> l'[ADR-0029](adr/0029-pagamenti-online.md) non coincidono vale l'ADR: ritorno diretto a `geosentinel://` (niente rotta
+> `/payments/return`), stato `CLOSING` e rimborsi fuori dalla transazione, `PaymentClosedEvent` e
+> `PaymentReconciliationJob` al posto di `PaymentExpiredEvent` e `PaymentExpiryJob`, chiavi `checkout-<id>` e
+> `refund-<id>`, minimo 0,50 €, `paidOnline` e `onlinePayment` nelle risposte; il sync di una scaduta risponde 200
+> `CANCELLED` (il 409 arriva solo dal ritentativo della prenotazione); la cancellazione dell'account rimborsa con il job.
+>
 > Nuovo **ADR-0029** (pagamenti). Solo **modalità di test** (chiavi `sk_test_…`, carta 4242 4242 4242 4242): il
 > progetto è una tesi e gira in locale, nessun pagamento vero.
 
@@ -1395,9 +1401,23 @@ tempo viene rimborsato.
   l'idempotenza, rotta `permitAll` fuori dal rate limit) si aggiunge solo se servirà: in locale funziona solo con
   `stripe listen --forward-to`.
 - **Posti tenuti durante il pagamento:** la prenotazione nasce `PENDING_PAYMENT` e **conta nella capacità**
-  (altrimenti due persone pagano lo stesso letto). La sessione di Checkout scade dopo 30 minuti (il minimo che Stripe
-  accetta: da verificare nella documentazione); scaduta senza pagamento, la prenotazione passa a `CANCELLED` e i
-  posti si liberano.
+  (altrimenti due persone pagano lo stesso letto). La sessione di Checkout scade dopo 35 minuti
+  (`expires_at`, fissato quando nasce il pagamento): Stripe ne vuole almeno 30 **dalla creazione della sessione**
+  (verificato il 30/11), quindi restano 5 minuti per ritentare se la prima chiamata fallisce. Scaduta senza
+  pagamento, la prenotazione passa a `CANCELLED` e i posti si liberano.
+- **Nessuna chiamata a Stripe con il lock sul rifugio (corretto il 30/11).** Con timeout di 2 s + 10 s e
+  `lock_timeout = 3s`, uno Stripe lento farebbe fallire le altre prenotazioni di quel rifugio. Tre passi:
+  1. `book` (transazione, con il lock): salva la prenotazione `PENDING_PAYMENT` e il pagamento `PENDING`, poi commit;
+  2. `openCheckout` (**fuori** da ogni transazione): crea la sessione su Stripe;
+  3. una transazione breve salva `provider_ref` e `checkout_url` con un `UPDATE` condizionale
+     (`status = 'PENDING' AND provider_ref IS NULL`). Con 0 righe si rilegge il pagamento: se un retry ha già
+     salvato la sessione si restituisce il suo URL; se nel frattempo è scaduto si chiama `expire` → 409
+     `payment-expired`.
+
+  Il coordinamento sta in un bean di `refuge/application` **senza** `@Transactional`, chiamato dal controller (una
+  chiamata interna a `book` salterebbe il proxy). Stripe giù → 503, la prenotazione resta `PENDING_PAYMENT` e il
+  retry con la stessa `Idempotency-Key` riparte dal passo 2. Se nessuno ritenta, il job la fa scadere: senza
+  `provider_ref` non chiama Stripe, perché l'URL non è mai stato consegnato e nessuno può averla pagata.
 - **Gara all'ultimo secondo:** prima di annullare una prenotazione scaduta, il job chiama `expire` sulla sessione; se
   Stripe risponde che è già pagata, la conferma invece di annullarla.
 - **Rimborso:** l'annullamento di una prenotazione pagata prima del check-in rimborsa tutto. Dopo il check-in
@@ -1420,7 +1440,7 @@ tempo viene rimborsato.
 **Dati — `V19__payments.sql`:**
 | Tabella / modifica | Contenuto |
 |---|---|
-| `payments` | `id uuid PK`, `user_id uuid NULL` FK `users(id)` con indice, `target_type varchar(20) NOT NULL CHECK IN ('REFUGE_BOOKING','SKI_PASS_BOOKING')`, `target_id uuid NOT NULL`, `provider varchar(20) NOT NULL CHECK IN ('STRIPE','PAYPAL')`, `provider_ref varchar(255) NULL UNIQUE` (id della sessione), `amount_cents integer NOT NULL CHECK (amount_cents > 0)`, `status varchar(20) NOT NULL CHECK IN ('PENDING','PAID','EXPIRED','REFUNDED')`, `expires_at timestamptz NOT NULL`, `paid_at`, `refunded_at`, `created_at`; `UNIQUE (target_type, target_id)`; indice parziale su `expires_at WHERE status = 'PENDING'` per il job |
+| `payments` | `id uuid PK`, `user_id uuid NULL` FK `users(id)` con indice, `target_type varchar(20) NOT NULL CHECK IN ('REFUGE_BOOKING','SKI_PASS_BOOKING')`, `target_id uuid NOT NULL`, `provider varchar(20) NOT NULL CHECK IN ('STRIPE','PAYPAL')`, `provider_ref varchar(255) NULL UNIQUE` (id della sessione), `checkout_url text NULL` (per restituire lo stesso URL ai retry; `provider_ref` e `checkout_url` si salvano insieme), `amount_cents integer NOT NULL CHECK (amount_cents > 0)`, `status varchar(20) NOT NULL CHECK IN ('PENDING','PAID','EXPIRED','REFUNDED')`, `expires_at timestamptz NOT NULL`, `paid_at`, `refunded_at`, `created_at`; `UNIQUE (target_type, target_id)`; indice parziale su `expires_at WHERE status = 'PENDING'` per il job |
 | `bookings` | `DROP CONSTRAINT` del CHECK su `status` e di nuovo con `'PENDING_PAYMENT'` |
 
 **Contratti:**
@@ -1433,13 +1453,14 @@ public interface PaymentProvider {
     void refund(String providerRef, UUID paymentId);    // rimborso totale, idempotente
 }
 public class PaymentService {
-    PaymentStart start(UUID userId, PaymentTarget target, int amountCents, String description); // nella transazione della prenotazione
+    PaymentView register(UUID userId, PaymentTarget target, int amountCents); // solo DB, nella transazione della prenotazione
+    PaymentStart openCheckout(PaymentTarget target, String description); // fuori transazione; se checkout_url c'è già, lo restituisce senza chiamare Stripe
     PaymentView sync(UUID userId, PaymentTarget target); // rilegge da Stripe; 404 se non tuo
     void refund(PaymentTarget target);                   // ultima istruzione della transazione di cancel (effetto irreversibile per ultimo)
     void deleteAllOf(UUID userId);                       // user_id = NULL, niente cancellazione
 }
 // payment/application/PaymentExpiryJob: ogni 60 s; `@Scheduled` spento nei test, che lo chiamano direttamente
-// refuge: book() con prezzo e pagamenti accesi → PENDING_PAYMENT + PaymentStart
+// refuge: book() con prezzo e pagamenti accesi → PENDING_PAYMENT + register(); dopo il commit openCheckout()
 // BookingResponse: + checkoutUrl (nullable), paymentExpiresAt (nullable)
 POST /api/v1/bookings/{id}/payment/sync    operationId syncBookingPayment   → BookingResponse
 ```
@@ -1453,21 +1474,29 @@ POST /api/v1/bookings/{id}/payment/sync    operationId syncBookingPayment   → 
     di Stripe.
   Il modo più corto: una costante `ACTIVE_STATUSES = (CONFIRMED, PENDING_PAYMENT)` e `status IN (...)` nelle query.
 - `Booking.isSameRequest` invariato: un retry con la stessa `Idempotency-Key` restituisce la prenotazione in attesa
-  con lo **stesso** `checkoutUrl` (nessuna seconda sessione).
+  con lo **stesso** `checkoutUrl`, letto da `payments.checkout_url` (nessuna seconda sessione). Se è ancora `NULL`
+  riparte da `openCheckout`.
+- **Stessa chiave verso Stripe, stessi parametri:** `expires_at`, importo, descrizione e URL di ritorno devono essere
+  identici a ogni retry, altrimenti Stripe risponde errore. Per questo `expires_at` si legge da `payments` e non si
+  ricalcola. Limite: Stripe ripete anche un `500` salvato con quella chiave; in quel caso la prenotazione scade e
+  l'utente ne fa un'altra.
 - Errori nuovi in `ProblemTypes`: `payment-unavailable` (503), `payment-expired` (409: sync o "paga ora" dopo la
   scadenza).
 
 **Checkpoint:**
-- [ ] `PaymentServiceTest` (provider finto): avvio; sync pagato → evento e prenotazione `CONFIRMED`; scaduta →
+- [x] `PaymentServiceTest` (provider finto): avvio; sync pagato → evento e prenotazione `CONFIRMED`; scaduta →
   `CANCELLED`; gara: scaduta ma `expire` risponde `PAID` → `CONFIRMED`
-- [ ] `StripePaymentProviderTest` (`MockRestServiceServer`, o il client finto dell'SDK): importo, `expires_at`,
+- [x] `StripePaymentProviderTest` (`MockRestServiceServer`, o il client finto dell'SDK): importo, `expires_at`,
   `Idempotency-Key`; 5xx → `PaymentUnavailableException`
-- [ ] IT di concorrenza (`@RepeatedTest(5)`): 10 posti, 20 prenotazioni in parallelo con pagamento → 10 × 201 e
+- [x] IT: Stripe lento sul primo `createCheckout` → un'altra prenotazione dello stesso rifugio non aspetta il lock;
+  Stripe giù → 503, poi retry con la stessa chiave → 200 con `checkoutUrl` e una sola riga in `payments`; secondo
+  retry → stesso URL, nessuna nuova chiamata a Stripe
+- [x] IT di concorrenza (`@RepeatedTest(5)`): 10 posti, 20 prenotazioni in parallelo con pagamento → 10 × 201 e
   10 × 409 (i posti in attesa contano)
-- [ ] IT: annullamento di una prenotazione pagata → rimborso chiamato una volta; Stripe giù → 503 e prenotazione
+- [x] IT: annullamento di una prenotazione pagata → rimborso chiamato una volta; Stripe giù → 503 e prenotazione
   ancora `CONFIRMED`; account cancellato → rimborso e `payments.user_id` `NULL`
-- [ ] Dal vivo con le chiavi di test: pagamento con 4242… → `CONFIRMED`; carta rifiutata (4000 0000 0000 0002) →
-  resta in attesa e scade; rimborso visibile nella dashboard di test di Stripe
+- [x] Dal vivo con le chiavi di test: pagamento con 4242… → `CONFIRMED`; carta rifiutata (4000 0000 0000 0002) →
+  resta in attesa e scade (scadenza provata spostando `expires_at`); rimborso visibile nella dashboard di test di Stripe
 - [ ] **PayPal (dopo):** `PayPalPaymentProvider` con Orders v2 (`create`, approvazione nel browser, `capture` lato
   server al sync, `refund`), sandbox; il provider si sceglie nella richiesta di prenotazione (`provider`, default
   `STRIPE`). Nessuna modifica a `refuge` né a `ski`
