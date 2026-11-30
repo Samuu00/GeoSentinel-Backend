@@ -149,7 +149,7 @@ public abstract class AbstractIntegrationTest {
     @BeforeEach
     void cleanDatabaseAndRedis() {
         jdbcTemplate.execute("""
-                TRUNCATE device_tokens, media_files, sos_alerts, rescue_teams, maintenance_tickets, hazard_reports,
+                TRUNCATE device_tokens, media_object_deletions, media_files, sos_alerts, rescue_teams, maintenance_tickets, hazard_reports,
                          bookings, refuges, pois, trails, refresh_tokens, users CASCADE
                 """);
         redisTemplate.execute((RedisCallback<Void>) connection -> {

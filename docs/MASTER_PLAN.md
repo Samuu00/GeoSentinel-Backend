@@ -16,7 +16,7 @@
 > - **M8, verifica in due passaggi** (TOTP, ADR-0025, `V15__mfa`): scritta dall'utente, revisionata e corretta il 19/10; `./mvnw verify` verde (76 unit + 179 IT).
 > - **Audit della 2FA del 10/11** (ADR-0026, `V17__mfa_setup_email_code`): 3 piste su 5 confermate e corrette da Claude su richiesta (codice email allo setup, 2FA nel cambio password, due bucket dei tentativi, dispositivi cancellati al collegamento Google); `./mvnw verify` verde (76 unit + 189 IT); app adattata e provata sull'emulatore lo stesso giorno. Dettagli in fondo a M8.
 > - **Percorso A→B (21–22/11):** prima una rete in memoria (ADR-0027), poi GraphHopper sull'estratto OSM della Calabria (ADR-0028), sentieri `CLOSED` evitati, 503 `routing-unavailable`. Sezione "Dopo M9 — Percorso A→B".
-> - **Pianificate il 26/11:** M10 prezzo per notte dei rifugi (V18), M11 pagamenti con Stripe e poi PayPal (V19, ADR-0029), M12 impianti sciistici della Calabria con skipass giornaliero (V20), M13 stagione dei funghi e posti segnalati (V21), M14 riconoscimento dei funghi da foto con l'AI (ADR-0030). Sezione "Nuove feature" prima di §4.
+> - **Pianificate il 26/11:** M10 prezzo per notte dei rifugi (V18), M11 pagamenti con Stripe e poi PayPal (V19, ADR-0029), M12 impianti sciistici della Calabria con skipass giornaliero (V22), M13 stagione dei funghi e posti segnalati (V23), M14 riconoscimento dei funghi da foto con l'AI (ADR-0030). Sezione "Nuove feature" prima di §4.
 > - Il simulatore delle frane (vecchia M10, ADR-0022/0023) è diventato un progetto a parte (26/11).
 > **Cosa manca, in ordine: §7.**
 > M3 e M4 verificate anche dal vivo contro MinIO e Redis del compose, M5.3 nel browser. Limiti noti accettati: vedi le note "Limite noto" in M4.2 e M2.3/M2.7.
@@ -1299,7 +1299,7 @@ Regole che valgono per tutte e cinque:
   niente colonna `currency`: si aggiunge quando servirà. Il prezzo si **copia sulla prenotazione** al momento della
   creazione: se il gestore lo cambia dopo, chi ha già prenotato paga quello di allora. Gli importi li calcola solo il
   server: il client non manda mai un importo.
-- **Migrazioni:** V1–V17 sono immutabili. V18 prezzi, V19 pagamenti, V20 sci, V21 funghi (più il catalogo
+- **Migrazioni:** V1–V17 sono immutabili. V18 prezzi, V19 pagamenti, V20 metodo di pagamento, V21 oggetti da cancellare, V22 sci, V23 funghi (più il catalogo
   ripetibile `R__mushroom_species.sql`). `validate` non controlla `NOT NULL` né lunghezze: vanno replicati a mano.
 - **Enum nelle risposte:** `BookingStatus.PENDING_PAYMENT` e gli enum nuovi cambiano il client generato. Ogni
   milestone che ne aggiunge uno va integrata nell'app **nello stesso giro** (regola di M7.1).
@@ -1594,7 +1594,7 @@ Pollino) non hanno impianti di risalita in OSM: si aggiungono a mano se servono.
   `/hazards` e non sotto `/trails/**`).
   La risposta contiene lo stato calcolato per oggi, quindi l'ETag cambia da solo al cambio di stagione.
 
-**Dati — `V20__ski_resorts.sql`:**
+**Dati — `V22__ski_resorts.sql`:**
 | Tabella | Contenuto |
 |---|---|
 | `ski_resorts` | `id`, `name varchar(120) NOT NULL`, `location geometry(Point,4326) NOT NULL` (+ GiST su `::geography`), `area geometry(Polygon,4326) NULL`, `altitude_min_m`, `altitude_max_m`, `lifts_count smallint NULL`, `pistes_count smallint NULL`, `season_start varchar(5) NULL` e `season_end varchar(5) NULL` (`MM-DD`, CHECK con regex, entrambe o nessuna), `override_status varchar(10) NULL CHECK IN ('OPEN','CLOSED')`, `override_until date NULL` (insieme a `override_status`), `price_per_day_cents integer NULL`, `daily_capacity integer NULL CHECK (daily_capacity > 0)`, `manager_id uuid NULL` FK, `version`, auditing |
@@ -1641,7 +1641,7 @@ POST   /api/v1/ski-passes/{id}/payment/sync   syncSkiPassPayment
 - [ ] IT: due giorni di cui uno chiuso → 422 `resort-closed`; retry con la stessa chiave → 200 e una sola riga;
   annullamento di uno skipass pagato → rimborso; ETag e 304 sulla GET pubblica; account cancellato → skipass futuri
   annullati
-- [ ] Import OSM: le quattro località arrivano nel seed con l'area, il Sirino no; `MigrationIT` con V20
+- [ ] Import OSM: le quattro località arrivano nel seed con l'area, il Sirino no; `MigrationIT` con V22
 - [ ] `docs/openapi.json` rigenerato; `./mvnw verify` verde
 
 ---
@@ -1677,10 +1677,10 @@ posti dove li hanno trovati, privati (un diario) o pubblici.
 - Limite: 30 posti al giorno per utente (stesso stile dell'ADR-0021). Niente foto dei posti per ora: si aggiungono
   con un `MediaTargetType` nuovo se serviranno.
 
-**Dati — `V21__mushrooms.sql` + `R__mushroom_species.sql`:**
+**Dati — `V23__mushrooms.sql` + `R__mushroom_species.sql`:**
 | Tabella | Contenuto |
 |---|---|
-| `mushroom_species` | `code varchar(60) PK` (es. `boletus-edulis`), `scientific_name varchar(120) NOT NULL UNIQUE`, `common_name_it varchar(120) NOT NULL`, `edibility varchar(20) NOT NULL CHECK IN ('EDIBLE','NOT_EDIBLE','TOXIC','DEADLY')`, `season_from_month smallint NOT NULL`, `season_to_month smallint NOT NULL` (anche a cavallo d'anno), `altitude_min_m`, `altitude_max_m` NULL, `habitat varchar(200)`, `lookalike_codes varchar(60)[] NOT NULL DEFAULT '{}'`, `source varchar(300) NOT NULL`. La tabella la crea V21, i dati li mette R__ |
+| `mushroom_species` | `code varchar(60) PK` (es. `boletus-edulis`), `scientific_name varchar(120) NOT NULL UNIQUE`, `common_name_it varchar(120) NOT NULL`, `edibility varchar(20) NOT NULL CHECK IN ('EDIBLE','NOT_EDIBLE','TOXIC','DEADLY')`, `season_from_month smallint NOT NULL`, `season_to_month smallint NOT NULL` (anche a cavallo d'anno), `altitude_min_m`, `altitude_max_m` NULL, `habitat varchar(200)`, `lookalike_codes varchar(60)[] NOT NULL DEFAULT '{}'`, `source varchar(300) NOT NULL`. La tabella la crea V23, i dati li mette R__ |
 | `mushroom_spots` | `id`, `reporter_id uuid NOT NULL` FK con indice, `location geometry(Point,4326) NOT NULL` (+ GiST su `::geography`), `species_code` FK `NULL`, `found_on date NOT NULL`, `note varchar(500) NULL`, `visibility varchar(10) NOT NULL CHECK IN ('PRIVATE','PUBLIC')`, `hidden_at timestamptz NULL`, `hidden_by uuid NULL`, auditing |
 
 **Contratti:**
@@ -1718,7 +1718,7 @@ DELETE /api/v1/mushroom-spots/{id}             deleteMushroomSpot
 - [ ] IT: un posto `PRIVATE` non lo vede un altro utente (né in lista né per id); `PUBLIC` sì; nascosto dal gestore →
   sparisce per gli altri e resta per il segnalatore; `reporterId` assente dal JSON; account cancellato → nessun posto
   rimasto; 31° posto del giorno → 429
-- [ ] `R__mushroom_species.sql` con la fonte su ogni riga; `MigrationIT` con V21
+- [ ] `R__mushroom_species.sql` con la fonte su ogni riga; `MigrationIT` con V23
 - [ ] `docs/openapi.json` rigenerato; `./mvnw verify` verde
 
 ---
@@ -1812,7 +1812,7 @@ M0.1 → M0.2 → M0.3 → M0.4 → M0.5
   → M7
   → M8 (2FA, V15) → M9 (foto profilo, V16)
   → percorso A→B (21–22/11: ADR-0027, poi ADR-0028 con GraphHopper)
-  → M10 (prezzi, V18) → M11 (pagamenti, V19) → M12 (sci, V20) → M13 (funghi, V21) → M14 (AI)
+  → M10 (prezzi, V18) → M11 (pagamenti, V19) → M12 (sci, V22) → M13 (funghi, V23) → M14 (AI)
 ```
 Nota: `M5.1` (GlobalExceptionHandler) conviene farlo subito dopo M2, così ogni feature successiva nasce con gli errori già nel formato giusto. `AbstractIntegrationTest` (M6.1) puoi anticiparlo dopo M1 e scrivere gli IT insieme a ogni milestone. È la scelta consigliata.
 
@@ -1894,8 +1894,8 @@ piano mobile) nello stesso giro, perché aggiunge rotte ed enum al contratto.
 3. **Dislivello:** fuori dal costo (niente SRTM). Si aggiunge `foot_elevation.json` quando serve.
 
 ### 7.4 Segnalati durante la riscrittura dei commenti (23/11, da valutare)
-1. **`MediaService.deleteAllOf`:** l'oggetto viene cancellato dallo storage prima del commit della riga (manca il
-   flush); se il commit fallisce resta una riga senza file.
+1. ~~**`MediaService.deleteAllOf`:** oggetto cancellato prima del commit~~ **fatto il 30/11** (V21): gli oggetti si
+   cancellano dopo il commit, con le chiavi in `media_object_deletions` e il nuovo tentativo di `MediaCleanupJob`.
 2. **Documentazione OpenAPI indietro rispetto al codice:** la `summary` di `MediaController.getAttachedMedia` cita
    solo `TRAIL` e `HAZARD_REPORT` (accetta anche `REFUGE` e `USER`); la `@Schema` di `RouteResponse` parla ancora del
    vertice più vicino; la `summary` di un `@Operation` in `AuthController` cita un numero di ADR.

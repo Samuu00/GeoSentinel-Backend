@@ -1,6 +1,6 @@
-// Job pianificato che elimina i caricamenti mai confermati: la riga in PENDING_UPLOAD e l'eventuale
-// oggetto già caricato nello storage, che altrimenti occuperebbe spazio per sempre senza rientrare in
-// nessuna quota.
+// Job pianificati di pulizia dei media. Il primo elimina i caricamenti mai confermati: la riga in
+// PENDING_UPLOAD e l'eventuale oggetto già caricato nello storage, che altrimenti occuperebbe spazio per
+// sempre senza rientrare in nessuna quota. Il secondo cancella dallo storage gli oggetti dei file già eliminati.
 package it.unical.geosentinel.media.application;
 
 import it.unical.geosentinel.media.application.port.ObjectStorage;
@@ -68,6 +68,25 @@ public class MediaCleanupJob {
         }
         if (purged > 0) {
             log.info("Purged {} expired unconfirmed uploads", purged);
+        }
+    }
+
+    /**
+     * Ogni 15 minuti cancella dallo storage gli oggetti dei file già eliminati (di norma MediaService lo ha
+     * già fatto subito dopo il commit, e qui si toglie solo la chiave dall'elenco). Senza transazione: ogni
+     * chiave si toglie da sola dopo la cancellazione. Se lo storage fallisce ci si ferma e si riprova al giro
+     * successivo, senza aspettare un timeout per ogni chiave.
+     */
+    @Scheduled(fixedDelayString = "PT15M", initialDelayString = "PT6M")
+    public void purgeDeletedObjects() {
+        for (String key : mediaRepository.findObjectsToDelete(BATCH_SIZE)) {
+            try {
+                objectStorage.deleteObject(key);
+            } catch (RuntimeException e) {
+                log.warn("Storage unavailable, deleted objects will be purged later", e);
+                return;
+            }
+            mediaRepository.objectDeleted(key);
         }
     }
 }

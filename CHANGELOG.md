@@ -22,6 +22,11 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
   `path` (semplificato a ~5 m), `lengthM` e `trailIds`; 422 `no-route` se un punto è a più di 50 km dai sentieri o
   non sono collegati. La rete si prepara all'avvio.
 
+### Corretto
+- Possibile perdita di file (migrazione V21): foto, foto profilo e file di un account si cancellavano da MinIO prima del
+  commit, e con un rollback restavano righe senza file. Ora l'oggetto si cancella dopo il commit; se MinIO non risponde
+  la cancellazione riesce comunque e `MediaCleanupJob` riprova (tabella `media_object_deletions`).
+
 ### Modificato
 - Un numero con decimali in un campo intero del JSON (prezzo, ospiti, posti letto, quota) dà 400 invece di essere
   troncato in silenzio (`spring.jackson.deserialization.accept-float-as-int=false`).

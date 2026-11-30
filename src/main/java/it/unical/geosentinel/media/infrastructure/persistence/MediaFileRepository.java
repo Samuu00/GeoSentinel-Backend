@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -97,4 +98,30 @@ public interface MediaFileRepository extends JpaRepository<MediaFile, UUID> {
     @Modifying
     @Query("DELETE FROM MediaFile m WHERE m.id = :id AND m.status = :pending")
     int deleteIfPending(@Param("id") UUID id, @Param("pending") MediaStatus pending);
+
+    /**
+     * Registra un oggetto da cancellare dallo storage, nella stessa transazione che ne cancella la riga.
+     *
+     * @param objectKey chiave dell'oggetto
+     */
+    @Modifying
+    @Query(value = "INSERT INTO media_object_deletions (object_key) VALUES (:key) ON CONFLICT DO NOTHING", nativeQuery = true)
+    void scheduleObjectDeletion(@Param("key") String objectKey);
+
+    /**
+     * @param limit numero massimo di chiavi
+     * @return le chiavi degli oggetti da cancellare, dalla più vecchia
+     */
+    @Query(value = "SELECT object_key FROM media_object_deletions ORDER BY created_at LIMIT :limit", nativeQuery = true)
+    List<String> findObjectsToDelete(@Param("limit") int limit);
+
+    /**
+     * Toglie un oggetto dall'elenco, dopo che lo storage lo ha cancellato.
+     *
+     * @param objectKey chiave dell'oggetto
+     */
+    @Transactional
+    @Modifying
+    @Query(value = "DELETE FROM media_object_deletions WHERE object_key = :key", nativeQuery = true)
+    void objectDeleted(@Param("key") String objectKey);
 }

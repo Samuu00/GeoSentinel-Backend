@@ -13,10 +13,15 @@ import io.minio.MinioClient;
 import io.minio.StatObjectArgs;
 import io.minio.errors.ErrorResponseException;
 import it.unical.geosentinel.identity.domain.Role;
+import it.unical.geosentinel.media.application.MediaCleanupJob;
+import it.unical.geosentinel.media.application.MediaService;
+import it.unical.geosentinel.media.application.port.ObjectStorage;
+import it.unical.geosentinel.shared.domain.exception.StorageUnavailableException;
 import it.unical.geosentinel.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -25,6 +30,8 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.http.client.MultipartBodyBuilder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -40,6 +47,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
 
 /**
  * Verifica caricamento, conferma, verifica del contenuto, permessi e download delle foto allegate a
@@ -107,6 +115,19 @@ class MediaUploadIT extends AbstractIntegrationTest {
     /** Client MinIO con credenziali di amministratore, usato per preparare il bucket e controllare gli oggetti. */
     private final MinioClient admin = MinioClient.builder()
             .endpoint(minioUrl()).region("us-east-1").credentials(ACCESS_KEY, SECRET_KEY).build();
+
+    /** Storage vero, spiato per simulare un guasto alla cancellazione. */
+    @MockitoSpyBean
+    private ObjectStorage objectStorage;
+
+    @Autowired
+    private MediaService mediaService;
+
+    @Autowired
+    private MediaCleanupJob cleanupJob;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     /**
      * Crea il bucket se non esiste. Nell'ambiente di sviluppo lo crea il servizio minio-init del docker
@@ -343,6 +364,51 @@ class MediaUploadIT extends AbstractIntegrationTest {
     }
 
     /**
+     * Una cancellazione annullata dopo la chiamata al service (come con un commit fallito) non perde il file:
+     * riga e oggetto restano e non c'è nulla da cancellare in elenco.
+     */
+    @Test
+    void rolledBackDeletionKeepsRowAndObject() throws Exception {
+        var hiker = createUser(Role.HIKER);
+        String token = tokenFor(hiker);
+        JsonNode avatar = uploadAvatar(token, hiker.getId());
+
+        transactionTemplate.executeWithoutResult(tx -> {
+            mediaService.deleteAllOf(hiker.getId());
+            tx.setRollbackOnly();
+        });
+
+        assertThat(avatarOf(token)).isEqualTo(mediaId(avatar));
+        assertObjectExists(finalKey(avatar));
+        assertThat(objectsToDelete()).isZero();
+    }
+
+    /**
+     * Se lo storage non risponde dopo il commit, la cancellazione riesce comunque (204) e l'oggetto resta in
+     * elenco; il job riprova finché lo storage torna, e solo allora toglie la chiave.
+     */
+    @Test
+    void objectIsPurgedByTheJobWhenStorageFailsAfterCommit() throws Exception {
+        var hiker = createUser(Role.HIKER);
+        String token = tokenFor(hiker);
+        JsonNode avatar = uploadAvatar(token, hiker.getId());
+        String key = finalKey(avatar);
+        doThrow(new StorageUnavailableException("down", null)).doThrow(new StorageUnavailableException("down", null))
+                .doCallRealMethod().when(objectStorage).deleteObject(key);
+
+        assertThat(call(HttpMethod.DELETE, "/api/v1/media/" + mediaId(avatar), token, null).status()).isEqualTo(204);
+        assertObjectExists(key);
+
+        cleanupJob.purgeDeletedObjects();
+        assertObjectExists(key);
+        assertThat(objectsToDelete()).isEqualTo(1);
+
+        cleanupJob.purgeDeletedObjects();
+        assertObjectGone(key);
+        assertThat(objectsToDelete()).isZero();
+    }
+
+    /**
      * Due conferme di foto profilo in parallelo riescono entrambe, ma il lock per utente le esegue una dopo
      * l'altra: alla fine resta una sola foto {@code READY}, ed è quella indicata nel profilo.
      */
@@ -409,6 +475,24 @@ class MediaUploadIT extends AbstractIntegrationTest {
     private void assertObjectGone(String key) {
         assertThatThrownBy(() -> admin.statObject(StatObjectArgs.builder().bucket(BUCKET).object(key).build()))
                 .isInstanceOf(ErrorResponseException.class);
+    }
+
+    /**
+     * Controlla che un oggetto esista su MinIO.
+     *
+     * @param key la chiave dell'oggetto
+     */
+    private void assertObjectExists(String key) throws Exception {
+        assertThat(admin.statObject(StatObjectArgs.builder().bucket(BUCKET).object(key).build()).size()).isPositive();
+    }
+
+    /**
+     * Conta gli oggetti ancora da cancellare dallo storage.
+     *
+     * @return il numero di chiavi in elenco
+     */
+    private Integer objectsToDelete() {
+        return jdbcTemplate.queryForObject("SELECT count(*) FROM media_object_deletions", Integer.class);
     }
 
     // ------------------------------------------------------------------------------------------------------------

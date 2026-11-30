@@ -20,12 +20,16 @@ import it.unical.geosentinel.shared.domain.exception.BusinessRuleViolationExcept
 import it.unical.geosentinel.shared.domain.exception.ResourceNotFoundException;
 import it.unical.geosentinel.trail.application.HazardReportService;
 import it.unical.geosentinel.trail.application.TrailService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -42,6 +46,7 @@ import java.util.UUID;
  */
 @Service
 public class MediaService {
+    private static final Logger log = LoggerFactory.getLogger(MediaService.class);
     /** Validità dell'autorizzazione al caricamento. */
     static final Duration UPLOAD_EXPIRATION = Duration.ofMinutes(10);
     /** Validità degli URL firmati per il download. */
@@ -249,9 +254,7 @@ public class MediaService {
      * Mantiene una sola foto profilo per utente, cancellando quelle precedenti. Il lock per utente (lo
      * stesso di initiateUpload) mette in fila due conferme concorrenti: la seconda vede la foto della
      * prima e la sostituisce, quindi vince l'ultima. Il lock si rilascia al commit.
-     * Come in deleteAllOf si cancellano prima le righe (con un flush) e poi gli oggetti. Limite noto: se il
-     * commit fallisce dopo la cancellazione degli oggetti, le righe delle foto precedenti tornano ma i loro
-     * oggetti non esistono più.
+     * Gli oggetti delle foto precedenti si cancellano dopo il commit (vedi {@link #delete}).
      *
      * @param avatar foto profilo appena verificata
      */
@@ -262,27 +265,46 @@ public class MediaService {
                 .stream()
                 .filter(m -> !m.getId().equals(avatar.getId()))
                 .toList();
-        mediaRepository.deleteAll(previous);
-        mediaRepository.flush();
-        previous.forEach(m -> objectStorage.deleteObject(m.getObjectKey()));
+        delete(previous);
     }
 
     /**
      * Cancella tutti i media di un utente, durante la cancellazione dell'account, compresi quelli in
-     * attesa (cancellare un oggetto mai caricato non dà errore). Prima si cancellano le righe con un flush,
-     * così un errore del database emerge prima di toccare lo storage; poi gli oggetti.
-     * Limite noto: se lo storage fallisce a metà, la transazione viene annullata ma gli oggetti già
-     * cancellati no, e restano righe senza oggetto finché l'utente non ripete la cancellazione, che è
-     * idempotente. Se diventasse un problema servirebbe un outbox.
+     * attesa (cancellare un oggetto mai caricato non dà errore). Gli oggetti si cancellano dopo il commit
+     * (vedi {@link #delete}).
      *
      * @param ownerId utente da cancellare
      */
     @Transactional
     public void deleteAllOf(UUID ownerId) {
-        List<MediaFile> files = mediaRepository.findByOwnerId(ownerId, Pageable.unpaged()).getContent();
+        delete(mediaRepository.findByOwnerId(ownerId, Pageable.unpaged()).getContent());
+    }
+
+    /**
+     * Cancella le righe dei file e, solo dopo il commit, i loro oggetti: se la transazione viene annullata le
+     * righe restano e i file anche. Le chiavi si registrano nella stessa transazione, così se lo storage non
+     * risponde (o il processo si ferma dopo il commit) MediaCleanupJob riprova e nessun file resta orfano.
+     * L'oggetto può quindi essere cancellato due volte, cosa che lo storage accetta.
+     *
+     * @param files file da cancellare
+     */
+    private void delete(List<MediaFile> files) {
+        List<String> keys = files.stream().map(MediaFile::getObjectKey).toList();
         mediaRepository.deleteAll(files);
+        // Flush: un errore del database (per esempio @Version) emerge qui e non al commit
         mediaRepository.flush();
-        files.forEach(file -> objectStorage.deleteObject(file.getObjectKey()));
+        keys.forEach(mediaRepository::scheduleObjectDeletion);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    keys.forEach(objectStorage::deleteObject);
+                } catch (RuntimeException e) {
+                    // La cancellazione è già confermata: un errore qui non deve arrivare al client
+                    log.warn("Object deletion failed after commit, the cleanup job will retry", e);
+                }
+            }
+        });
     }
 
     /**
@@ -449,9 +471,6 @@ public class MediaService {
             throw new AccessDeniedException("Only the owner or an admin can delete this media");
         }
 
-        mediaRepository.delete(mediaFile);
-        // L'oggetto si cancella dopo aver segnato la riga come da cancellare: se lo storage fallisce la
-        // transazione viene annullata e la riga resta.
-        objectStorage.deleteObject(mediaFile.getObjectKey());
+        delete(List.of(mediaFile));
     }
 }

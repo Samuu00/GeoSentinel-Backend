@@ -122,8 +122,8 @@ public class UserAccountService {
      * Gli altri moduli ripuliscono i propri dati dai loro service, nella stessa transazione.
      * <p>
      * L'ordine dei passi conta: prima tutto ciò che un rollback può annullare, poi la blacklist su Redis (se Redis
-     * non risponde la transazione torna indietro e non si perde nulla), per ultima la cancellazione dei file
-     * nello storage, l'unico passo irreversibile.
+     * non risponde la transazione torna indietro e non si perde nulla). I file si
+     * cancellano dallo storage solo dopo il commit, quindi un rollback non li perde.
      *
      * @param userId utente autenticato
      * @param accessToken access token della richiesta, messo subito nella blacklist
