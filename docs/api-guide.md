@@ -114,8 +114,11 @@ prenotazione ne copia il totale (prezzo × notti × ospiti) e lo conserva anche 
 Il `totalPriceCents` della disponibilità è una stima al prezzo attuale. `null` vuol dire nessun prezzo (si paga in
 rifugio).
 
-Se il rifugio ha `onlinePayment` (M11) la prenotazione nasce `PENDING_PAYMENT`: l'app apre `checkoutUrl` nel browser di
-sistema e al ritorno chiama `POST /bookings/{id}/payment/sync` finché lo stato è `CONFIRMED` o `CANCELLED`. Annullare una
+Se il rifugio ha `onlinePayment` (M11) la prenotazione nasce `PENDING_PAYMENT`, senza `checkoutUrl`. L'utente sceglie
+come pagare e l'app chiama `POST /bookings/{id}/payment/checkout` con `{"method": "CARD" | "PAYPAL"}` (M11.1): stesso
+metodo, stessa pagina; un altro metodo chiude quella di prima. Se la risposta non è più `PENDING_PAYMENT` (pagata intanto)
+non si apre niente; 409 `payment-expired` se il tempo è finito. L'app apre `checkoutUrl` nel browser di sistema e al
+ritorno chiama `POST /bookings/{id}/payment/sync` finché lo stato è `CONFIRMED` o `CANCELLED`. Annullare una
 prenotazione con `paidOnline` la rimborsa; con 503 `payment-unavailable` la prenotazione resta com'era e si ritenta.
 
 Una risorsa che non si può vedere risponde 404, non 403, così l'API non rivela che esiste. Vale per

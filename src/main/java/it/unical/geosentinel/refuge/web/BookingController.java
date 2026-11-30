@@ -17,6 +17,7 @@ import it.unical.geosentinel.refuge.application.RefugeBookingService;
 import it.unical.geosentinel.refuge.application.dto.RefugeBookingCommands.BookingResult;
 import it.unical.geosentinel.refuge.web.dto.BookingDtos.BookingResponse;
 import it.unical.geosentinel.refuge.web.dto.BookingDtos.CreateBookingRequest;
+import it.unical.geosentinel.refuge.web.dto.BookingDtos.StartCheckoutRequest;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -60,7 +61,7 @@ public class BookingController {
 
     /**
      * @param refugeBookingService service dei rifugi e delle prenotazioni
-     * @param bookingCheckoutService prenotazione e annullamento con il pagamento
+     * @param bookingCheckoutService pagamento e annullamento
      * @param currentUser          accesso all'utente autenticato
      * @param refugeMapper         mapper tra DTO REST e oggetti del service
      */
@@ -102,7 +103,7 @@ public class BookingController {
             @RequestHeader("Idempotency-Key") UUID idempotencyKey
     ) {
         UUID userId = currentUser.getRequiredUserId();
-        BookingResult result = bookingCheckoutService.book(userId, idempotencyKey, refugeMapper.toCommand(request));
+        BookingResult result = refugeBookingService.book(userId, idempotencyKey, refugeMapper.toCommand(request));
         BookingResponse body = refugeMapper.toResponse(result.booking());
 
         // Ritentativo con la stessa chiave: 200 con la prenotazione esistente, nessuna seconda creazione.
@@ -144,6 +145,21 @@ public class BookingController {
     public ResponseEntity<BookingResponse> getBooking(@PathVariable UUID id) {
         UUID userId = currentUser.getRequiredUserId();
         return ResponseEntity.ok(refugeMapper.toResponse(refugeBookingService.getBooking(userId, id)));
+    }
+
+    /**
+     * Apre la pagina di pagamento con il metodo scelto, o restituisce quella già aperta con lo stesso metodo.
+     *
+     * @param id      identificativo della prenotazione
+     * @param request metodo scelto
+     * @return 200 con la prenotazione e l'URL da aprire, se è ancora in attesa; 404 se non esiste o è di un altro utente;
+     *         409 se il tempo è finito; 503 se il provider non risponde
+     */
+    @PostMapping("/{id}/payment/checkout")
+    @Operation(operationId = "startBookingCheckout", summary = "Open the payment page of a booking with the chosen method", security = @SecurityRequirement(name = "bearerAuth"))
+    public ResponseEntity<BookingResponse> startBookingCheckout(@PathVariable UUID id, @Valid @RequestBody StartCheckoutRequest request) {
+        UUID userId = currentUser.getRequiredUserId();
+        return ResponseEntity.ok(refugeMapper.toResponse(bookingCheckoutService.startCheckout(userId, id, request.method())));
     }
 
     /**

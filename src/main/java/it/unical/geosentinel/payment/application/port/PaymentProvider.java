@@ -1,6 +1,8 @@
 // Porta verso il sistema di pagamento esterno. L'implementazione è StripePaymentProvider; nei test è un finto.
 package it.unical.geosentinel.payment.application.port;
 
+import it.unical.geosentinel.payment.domain.PaymentMethod;
+
 import java.time.Instant;
 import java.util.UUID;
 
@@ -22,9 +24,18 @@ public interface PaymentProvider {
     enum ProviderStatus { OPEN, PAID, EXPIRED }
 
     /**
-     * Crea la sessione. È idempotente per pagamento: con gli stessi parametri restituisce la stessa sessione.
+     * Crea la sessione. È idempotente per pagamento e tentativo: con gli stessi parametri restituisce la stessa
+     * sessione. Con lo stesso tentativo i parametri devono essere identici, metodo compreso.
+     *
+     * @param paymentId   pagamento
+     * @param attempt     numero della scelta corrente
+     * @param method      metodo scelto, l'unico offerto nella pagina
+     * @param amountCents importo
+     * @param description testo mostrato nella pagina
+     * @param expiresAt   scadenza della sessione
      */
-    CheckoutSession createCheckout(UUID paymentId, int amountCents, String description, Instant expiresAt);
+    CheckoutSession createCheckout(UUID paymentId, int attempt, PaymentMethod method, int amountCents, String description,
+                                   Instant expiresAt);
 
     /** Legge lo stato di una sessione. */
     ProviderStatus fetchStatus(String providerRef);

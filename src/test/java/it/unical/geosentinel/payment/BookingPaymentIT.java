@@ -8,11 +8,13 @@ import it.unical.geosentinel.payment.application.PaymentReconciliationJob;
 import it.unical.geosentinel.payment.application.port.PaymentProvider;
 import it.unical.geosentinel.payment.application.port.PaymentProvider.CheckoutSession;
 import it.unical.geosentinel.payment.application.port.PaymentProvider.ProviderStatus;
+import it.unical.geosentinel.payment.domain.PaymentMethod;
 import it.unical.geosentinel.shared.domain.exception.PaymentUnavailableException;
 import it.unical.geosentinel.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.mockito.invocation.InvocationOnMock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.test.context.TestPropertySource;
@@ -20,12 +22,15 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -38,10 +43,12 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -60,6 +67,12 @@ class BookingPaymentIT extends AbstractIntegrationTest {
     private UUID refugeId;
     private User hiker;
     private String token;
+    /** Sessioni presso il provider finto, per id: lo stato cambia come su Stripe. */
+    private final Map<String, ProviderStatus> sessions = new ConcurrentHashMap<>();
+    /** Metodo con cui è stata creata ogni sessione. */
+    private final Map<String, PaymentMethod> methods = new ConcurrentHashMap<>();
+    /** Sessioni rimborsate. */
+    private final Map<String, Boolean> refunded = new ConcurrentHashMap<>();
 
     /** Rifugio da 10 posti a 35 € e un provider che crea una sessione per ogni pagamento. */
     @BeforeEach
@@ -68,34 +81,52 @@ class BookingPaymentIT extends AbstractIntegrationTest {
         setPrice(3500);
         hiker = createUser(Role.HIKER);
         token = tokenFor(hiker);
-        when(provider.createCheckout(any(), anyInt(), anyString(), any())).thenAnswer(call -> {
-            String ref = "cs_" + call.getArgument(0);
-            return new CheckoutSession(ref, "https://checkout.stripe.com/c/pay/" + ref);
-        });
-        when(provider.fetchStatus(anyString())).thenReturn(ProviderStatus.OPEN);
-        when(provider.expire(anyString())).thenReturn(ProviderStatus.EXPIRED);
+        sessions.clear();
+        methods.clear();
+        refunded.clear();
+        providerUp();
+        when(provider.fetchStatus(anyString())).thenAnswer(call -> sessions.get(call.<String>getArgument(0)));
+        stubExpire();
+        doAnswer(call -> refunded.put(call.getArgument(0), true)).when(provider).refund(anyString(), any());
     }
 
-    /** Con un prezzo la prenotazione nasce in attesa con l'URL; il sync dopo il pagamento la conferma. */
+    /** Con un prezzo la prenotazione nasce in attesa; si sceglie il metodo e il sync dopo il pagamento la conferma. */
     @Test
     void paidBookingIsConfirmedBySync() {
         assertThat(json(call(HttpMethod.GET, "/api/v1/refuges/" + refugeId, token, null).body()).get("onlinePayment").asBoolean()).isTrue();
         JsonNode booking = json(book(token, UUID.randomUUID()).body());
         assertThat(booking.get("status").asString()).isEqualTo("PENDING_PAYMENT");
-        assertThat(booking.get("checkoutUrl").asString()).startsWith("https://checkout.stripe.com/");
+        assertThat(booking.get("checkoutUrl").isNull()).isTrue();
+        assertThat(booking.get("paymentMethod").isNull()).isTrue();
         assertThat(booking.get("paymentExpiresAt").isNull()).isFalse();
         assertThat(booking.get("paidOnline").asBoolean()).isFalse();
-        verify(provider).createCheckout(any(), eq(7000), eq("Prenotazione Rifugio Test"), any());
+        assertThat(sessions).isEmpty();
+
+        JsonNode started = json(checkout(id(booking), "PAYPAL").body());
+        assertThat(started.get("status").asString()).isEqualTo("PENDING_PAYMENT");
+        assertThat(started.get("paymentMethod").asString()).isEqualTo("PAYPAL");
+        assertThat(started.get("checkoutUrl").asString()).startsWith("https://checkout.stripe.com/");
+        // La sessione dura 31 minuti più del pagamento: si può scegliere fino all'ultimo.
+        verify(provider).createCheckout(any(), eq(1), eq(PaymentMethod.PAYPAL), eq(7000), eq("Prenotazione Rifugio Test"),
+                eq(Instant.parse(booking.get("paymentExpiresAt").asString()).plus(Duration.ofMinutes(31))));
 
         // Non ancora pagata: il sync non conferma.
         assertThat(json(sync(id(booking)).body()).get("status").asString()).isEqualTo("PENDING_PAYMENT");
-        when(provider.fetchStatus(anyString())).thenReturn(ProviderStatus.PAID);
+        pay();
         JsonNode paid = json(sync(id(booking)).body());
         assertThat(paid.get("status").asString()).isEqualTo("CONFIRMED");
         assertThat(paid.get("paidOnline").asBoolean()).isTrue();
+        assertThat(paid.get("paymentMethod").asString()).isEqualTo("PAYPAL");
         assertThat(paid.get("checkoutUrl").isNull()).isTrue();
         assertThat(json(call(HttpMethod.GET, "/api/v1/bookings/my", token, null).body())
                 .at("/content/0/paidOnline").asBoolean()).isTrue();
+
+        // Non è più in attesa: 200 con lo stato attuale, senza chiamare il provider.
+        clearInvocations(provider);
+        HttpResult again = checkout(id(booking), "CARD");
+        assertThat(again.status()).isEqualTo(200);
+        assertThat(json(again.body()).get("status").asString()).isEqualTo("CONFIRMED");
+        verifyNoInteractions(provider);
     }
 
     /** Senza prezzo, gratis o sotto il minimo di Stripe si prenota come prima, senza chiamare il provider. */
@@ -108,55 +139,176 @@ class BookingPaymentIT extends AbstractIntegrationTest {
             assertThat(json(booking.body()).get("status").asString()).isEqualTo("CONFIRMED");
             assertThat(json(booking.body()).get("paidOnline").asBoolean()).isFalse();
         }
-        verify(provider, never()).createCheckout(any(), anyInt(), anyString(), any());
+        verify(provider, never()).createCheckout(any(), anyInt(), any(), anyInt(), anyString(), any());
     }
 
-    /** Stripe giù → 503 con Retry-After; il ritentativo con la stessa chiave dà l'URL, il successivo lo stesso URL. */
+    /** La prenotazione non chiama Stripe; con Stripe giù la scelta dà 503 con Retry-After e poi si riprova. */
     @Test
-    void retryAfterAnOutageReusesTheSameBookingAndUrl() {
+    void checkoutOutageCanBeRetried() {
         UUID key = UUID.randomUUID();
-        doThrow(DOWN).when(provider).createCheckout(any(), anyInt(), anyString(), any());
-        HttpResult failed = book(token, key);
+        doThrow(DOWN).when(provider).createCheckout(any(), anyInt(), any(), anyInt(), anyString(), any());
+        assertThat(book(token, key).status()).isEqualTo(201);
+        String booking = onlyBooking();
+        HttpResult failed = checkout(booking, "CARD");
         assertThat(failed.status()).isEqualTo(503);
         assertThat(json(failed.body()).get("type").asString()).endsWith("/payment-unavailable");
         assertThat(failed.headers().getFirst("Retry-After")).isEqualTo("5");
+        assertThat(bookingStatus(booking)).isEqualTo("PENDING_PAYMENT");
 
-        doAnswer(call -> new CheckoutSession("cs_retry", "https://checkout.stripe.com/retry"))
-                .when(provider).createCheckout(any(), anyInt(), anyString(), any());
-        HttpResult retry = book(token, key);
+        providerUp();
+        HttpResult retry = checkout(booking, "CARD");
         assertThat(retry.status()).isEqualTo(200);
-        assertThat(json(retry.body()).get("checkoutUrl").asString()).isEqualTo("https://checkout.stripe.com/retry");
-        clearInvocations(provider);
-        assertThat(json(book(token, key).body()).get("checkoutUrl").asString()).isEqualTo("https://checkout.stripe.com/retry");
-        verify(provider, never()).createCheckout(any(), anyInt(), anyString(), any());
+        // Stesso tentativo, quindi stessa chiave verso Stripe: se la prima richiesta era arrivata, è la stessa sessione.
+        verify(provider, times(2)).createCheckout(any(), eq(1), eq(PaymentMethod.CARD), anyInt(), anyString(), any());
+        // Il retry della prenotazione restituisce la stessa pagina.
+        assertThat(json(book(token, key).body()).get("checkoutUrl")).isEqualTo(json(retry.body()).get("checkoutUrl"));
         assertThat(count("payments")).isEqualTo(1);
     }
 
-    /** Anche il sync crea la pagina mancante, così "Paga ora" funziona dopo un errore alla prenotazione. */
+    /** Dopo un errore si può cambiare metodo: il tentativo cambia, mai la stessa chiave con un altro metodo. */
     @Test
-    void syncCreatesAMissingCheckout() {
-        doThrow(DOWN).when(provider).createCheckout(any(), anyInt(), anyString(), any());
-        book(token, UUID.randomUUID());
-        doAnswer(call -> new CheckoutSession("cs_sync", "https://checkout.stripe.com/sync"))
-                .when(provider).createCheckout(any(), anyInt(), anyString(), any());
-        assertThat(json(sync(onlyBooking()).body()).get("checkoutUrl").asString()).isEqualTo("https://checkout.stripe.com/sync");
+    void methodCanChangeAfterAnOutage() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        doThrow(DOWN).when(provider).createCheckout(any(), anyInt(), any(), anyInt(), anyString(), any());
+        assertThat(checkout(booking, "CARD").status()).isEqualTo(503);
+        providerUp();
+        assertThat(checkout(booking, "PAYPAL").status()).isEqualTo(200);
+        verify(provider).createCheckout(any(), eq(2), eq(PaymentMethod.PAYPAL), anyInt(), anyString(), any());
     }
 
-    /** Passati i 5 minuti per creare la pagina: 409 payment-expired, prenotazione annullata e posti liberi. */
+    /** Doppio tocco sullo stesso metodo: un solo URL e una sola sessione. */
     @Test
-    void tooLateToCreateTheCheckout() {
-        UUID key = UUID.randomUUID();
-        doThrow(DOWN).when(provider).createCheckout(any(), anyInt(), anyString(), any());
-        book(token, key);
-        jdbcTemplate.update("UPDATE payments SET expires_at = now() + interval '29 minutes'");
-        HttpResult late = book(token, key);
+    void sameMethodReturnsTheSamePage() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        String first = url(checkout(booking, "CARD"));
+        assertThat(url(checkout(booking, "CARD"))).isEqualTo(first);
+        assertThat(sessions).hasSize(1);
+    }
+
+    /** Carta → PayPal → carta: tre sessioni, le prime due chiuse. */
+    @Test
+    void changingMethodClosesThePreviousSession() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        String card = url(checkout(booking, "CARD"));
+        String paypal = url(checkout(booking, "PAYPAL"));
+        String cardAgain = url(checkout(booking, "CARD"));
+        assertThat(List.of(card, paypal, cardAgain)).doesNotHaveDuplicates();
+        assertThat(sessions).hasSize(3);
+        assertOnlySavedSessionIsOpen();
+        // Le sessioni chiuse per cambiare metodo non annullano niente.
+        job.reconcileOpenPayments();
+        assertThat(bookingStatus(booking)).isEqualTo("PENDING_PAYMENT");
+    }
+
+    /** Cambio con la prima sessione già pagata: confermata, e nessuna nuova sessione. */
+    @Test
+    void changingMethodAfterPayingConfirms() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        checkout(booking, "CARD");
+        pay();
+        JsonNode result = json(checkout(booking, "PAYPAL").body());
+        assertThat(result.get("status").asString()).isEqualTo("CONFIRMED");
+        assertThat(result.get("paymentMethod").asString()).isEqualTo("CARD");
+        assertThat(result.get("checkoutUrl").isNull()).isTrue();
+        assertThat(sessions).hasSize(1);
+    }
+
+    /** Anche lo stesso metodo, se la sessione è già pagata, conferma senza riaprire la pagina. */
+    @Test
+    void sameMethodAfterPayingConfirms() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        checkout(booking, "CARD");
+        pay();
+        assertThat(json(checkout(booking, "CARD").body()).get("status").asString()).isEqualTo("CONFIRMED");
+        assertThat(sessions).hasSize(1);
+    }
+
+    /** Sessione completata ma non ancora incassata: non se ne apre un'altra. */
+    @Test
+    void methodCannotChangeWhileThePreviousPaymentIsProcessing() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        checkout(booking, "PAYPAL");
+        doReturn(ProviderStatus.OPEN).when(provider).expire(anyString());
+        assertThat(checkout(booking, "CARD").status()).isEqualTo(503);
+        assertThat(sessions).hasSize(1);
+        expireNow();
+        assertThat(checkout(booking, "CARD").status()).isEqualTo(503);
+        assertThat(bookingStatus(booking)).isEqualTo("PENDING_PAYMENT");
+    }
+
+    /** Sessione nuova non creata dopo aver chiuso la vecchia: la scelta successiva non riceve l'URL morto. */
+    @Test
+    void failedChangeNeverHandsOutAClosedPage() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        String dead = url(checkout(booking, "CARD"));
+        doThrow(DOWN).when(provider).createCheckout(any(), anyInt(), any(), anyInt(), anyString(), any());
+        assertThat(checkout(booking, "PAYPAL").status()).isEqualTo(503);
+        assertThat(json(sync(booking).body()).get("checkoutUrl").isNull()).isTrue();
+        providerUp();
+        assertThat(url(checkout(booking, "CARD"))).isNotEqualTo(dead);
+        assertOnlySavedSessionIsOpen();
+    }
+
+    /** Sessione chiusa ma non ancora sostituita: sync e job non annullano, e il metodo torna da scegliere. */
+    @Test
+    void sessionClosedBeforeOurExpiryDoesNotCancel() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        String dead = url(checkout(booking, "CARD"));
+        sessions.replaceAll((ref, status) -> ProviderStatus.EXPIRED);
+        JsonNode synced = json(sync(booking).body());
+        assertThat(synced.get("status").asString()).isEqualTo("PENDING_PAYMENT");
+        assertThat(synced.get("checkoutUrl").isNull()).isTrue();
+        assertThat(synced.get("paymentMethod").isNull()).isTrue();
+        assertThat(url(checkout(booking, "CARD"))).isNotEqualTo(dead);
+
+        sessions.replaceAll((ref, status) -> ProviderStatus.EXPIRED);
+        job.reconcileOpenPayments();
+        assertThat(bookingStatus(booking)).isEqualTo("PENDING_PAYMENT");
+
+        // Anche scegliendo lo stesso metodo prima di ogni sync.
+        String again = url(checkout(booking, "PAYPAL"));
+        sessions.replaceAll((ref, status) -> ProviderStatus.EXPIRED);
+        assertThat(url(checkout(booking, "PAYPAL"))).isNotEqualTo(again);
+        assertOnlySavedSessionIsOpen();
+    }
+
+    /** Scelta dopo la scadenza: 409 payment-expired e posti liberi; pagata in tempo, invece, confermata. */
+    @Test
+    void choosingAfterTheExpiry() {
+        String never = id(json(book(token, UUID.randomUUID()).body()));
+        expireNow();
+        HttpResult late = checkout(never, "CARD");
         assertThat(late.status()).isEqualTo(409);
         assertThat(json(late.body()).get("type").asString()).endsWith("/payment-expired");
-        assertThat(bookingStatus(onlyBooking())).isEqualTo("CANCELLED");
-        assertThat(json(book(token, key).body()).get("status").asString()).isEqualTo("CANCELLED");
+        assertThat(bookingStatus(never)).isEqualTo("CANCELLED");
+        assertThat(checkout(never, "CARD").status()).isEqualTo(200);
+        assertThat(sessions).isEmpty();
+
+        String opened = id(json(book(token, UUID.randomUUID()).body()));
+        checkout(opened, "CARD");
+        expireNow();
+        assertThat(checkout(opened, "PAYPAL").status()).isEqualTo(409);
+        assertThat(sessions.values()).containsExactly(ProviderStatus.EXPIRED);
+
+        String paid = id(json(book(token, UUID.randomUUID()).body()));
+        checkout(paid, "CARD");
+        pay();
+        expireNow();
+        assertThat(json(checkout(paid, "PAYPAL").body()).get("status").asString()).isEqualTo("CONFIRMED");
     }
 
-    /** Mentre Stripe è lento su una prenotazione, un'altra dello stesso rifugio non aspetta il lock. */
+    /** Corpo senza metodo, o con un metodo sconosciuto: 400. */
+    @Test
+    void invalidMethodIsRejected() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        for (String body : new String[]{"{}", "{\"method\":null}", "{\"method\":\"BITCOIN\"}"}) {
+            assertThat(call(HttpMethod.POST, "/api/v1/bookings/" + booking + "/payment/checkout", token, body).status())
+                    .as(body).isEqualTo(400);
+        }
+        assertThat(sessions).isEmpty();
+    }
+
+    /** Mentre Stripe è lento su una prenotazione, un'altra dello stesso rifugio non aspetta. */
     @Test
     void slowProviderDoesNotBlockTheRefuge() throws Exception {
         CountDownLatch entered = new CountDownLatch(1);
@@ -167,20 +319,21 @@ class BookingPaymentIT extends AbstractIntegrationTest {
             entered.countDown();
             release.await(20, TimeUnit.SECONDS);
             return new CheckoutSession("cs_slow", "https://checkout.stripe.com/slow");
-        }).when(provider).createCheckout(any(), anyInt(), anyString(), any());
+        }).when(provider).createCheckout(any(), anyInt(), any(), anyInt(), anyString(), any());
 
-        CompletableFuture<HttpResult> slow = CompletableFuture.supplyAsync(() -> book(token, UUID.randomUUID()));
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        CompletableFuture<HttpResult> slow = CompletableFuture.supplyAsync(() -> checkout(booking, "CARD"));
         try {
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
             assertThat(insideTransaction).isFalse();
-            // Il prezzo si cambia prendendo lo stesso lock: se fosse occupato darebbe 409 dopo 3 secondi.
+            // Il prezzo si cambia prendendo il lock del rifugio: se fosse occupato darebbe 409 dopo 3 secondi.
             assertThat(call(HttpMethod.PATCH, "/api/v1/refuges/" + refugeId + "/price", obtainToken(Role.ADMIN),
                     "{\"pricePerNightCents\":null}").status()).isEqualTo(200);
             assertThat(book(obtainToken(Role.HIKER), UUID.randomUUID()).status()).isEqualTo(201);
         } finally {
             release.countDown();
         }
-        assertThat(slow.get(20, TimeUnit.SECONDS).status()).isEqualTo(201);
+        assertThat(slow.get(20, TimeUnit.SECONDS).status()).isEqualTo(200);
     }
 
     /** I posti in attesa contano: 20 prenotazioni da un posto su 10 letti danno 10 × 201 e 10 × 409. */
@@ -207,37 +360,182 @@ class BookingPaymentIT extends AbstractIntegrationTest {
         assertThat(book(token, UUID.randomUUID(), 1).status()).isEqualTo(422);
     }
 
-    /** Dieci ritentativi simultanei con la stessa chiave: una prenotazione, un pagamento, un solo URL. */
-    @RepeatedTest(20)
-    void concurrentRetriesShareOneCheckout() throws Exception {
+    /** Dieci ritentativi simultanei con la stessa chiave: una prenotazione e un pagamento. */
+    @RepeatedTest(5)
+    void concurrentRetriesShareOneBooking() throws Exception {
         UUID key = UUID.randomUUID();
         List<HttpResult> results = runConcurrently(10, i -> book(token, key));
         assertThat(results).allMatch(r -> r.status() == 200 || r.status() == 201);
-        assertThat(results.stream().map(r -> json(r.body()).get("checkoutUrl").asString()).distinct()).hasSize(1);
         assertThat(count("bookings")).isEqualTo(1);
         assertThat(count("payments")).isEqualTo(1);
-        // Nessun ritentativo deve chiudere la sessione degli altri.
-        verify(provider, never()).expire(anyString());
+    }
+
+    /** Dieci tocchi simultanei sullo stesso metodo: un solo URL, e nessuno chiude la sessione degli altri. */
+    @RepeatedTest(20)
+    void concurrentSameMethodSharesOneSession() throws Exception {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        List<HttpResult> results = runConcurrently(10, i -> checkout(booking, "CARD"));
+        assertThat(results).allMatch(r -> r.status() == 200);
+        assertThat(results.stream().map(this::url).distinct()).hasSize(1);
+        assertThat(sessions).hasSize(1);
+        assertOnlySavedSessionIsOpen();
+    }
+
+    /** Metodi diversi in parallelo: resta aperta solo la sessione salvata. */
+    @RepeatedTest(20)
+    void concurrentDifferentMethodsLeaveOneSessionOpen() throws Exception {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        List<Integer> statuses = runConcurrently(6, i -> checkout(booking, i % 2 == 0 ? "CARD" : "PAYPAL").status());
+        assertThat(statuses).allMatch(s -> s == 200 || s == 503).contains(200);
+        assertOnlySavedSessionIsOpen();
+        assertThat(bookingStatus(booking)).isEqualTo("PENDING_PAYMENT");
+        url(checkout(booking, "CARD"));
+        assertOnlySavedSessionIsOpen();
+    }
+
+    /** Mentre Stripe crea la pagina della carta un'altra richiesta sceglie PayPal: quella della carta non si salva come PayPal. */
+    @Test
+    void overtakenSessionIsClosedAndNeverSaved() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        duringFirstCreation(() -> checkout(booking, "PAYPAL"));
+        JsonNode result = json(checkout(booking, "CARD").body());
+        assertThat(result.get("paymentMethod").asString()).isEqualTo("CARD");
+        assertOnlySavedSessionIsOpen();
+        assertThat(methods.get(savedRef())).isEqualTo(PaymentMethod.CARD);
+    }
+
+    /** Una richiesta gemella salva la sessione, che poi viene chiusa e tolta: chi è rimasto indietro non la risalva. */
+    @Test
+    void lateTwinNeverSavesAClosedSession() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        duringFirstCreation(() -> {
+            checkout(booking, "CARD");
+            sessions.replaceAll((ref, status) -> ProviderStatus.EXPIRED);
+            sync(booking);
+        });
+        url(checkout(booking, "CARD"));
+        assertThat(savedRef()).isNotNull();
+        assertOnlySavedSessionIsOpen();
+    }
+
+    /** Cambio di metodo in gara con il sync e il job: mai annullata, e una sola sessione aperta. */
+    @RepeatedTest(20)
+    void changingMethodRacesWithSyncAndJob() throws Exception {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        checkout(booking, "CARD");
+        runConcurrently(6, i -> switch (i % 3) {
+            case 0 -> checkout(booking, i == 0 ? "PAYPAL" : "CARD").status();
+            case 1 -> sync(booking).status();
+            default -> {
+                job.reconcileOpenPayments();
+                yield 200;
+            }
+        });
+        assertThat(bookingStatus(booking)).isEqualTo("PENDING_PAYMENT");
+        assertOnlySavedSessionIsOpen();
+    }
+
+    /** Cambio di metodo in gara con un pagamento appena arrivato: confermata, pagata una volta sola. */
+    @RepeatedTest(20)
+    void changingMethodRacesWithAPayment() throws Exception {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        checkout(booking, "CARD");
+        runConcurrently(4, i -> switch (i) {
+            case 0 -> checkout(booking, "PAYPAL").status();
+            case 1 -> {
+                pay();
+                yield 200;
+            }
+            case 2 -> sync(booking).status();
+            default -> {
+                job.reconcileOpenPayments();
+                yield 200;
+            }
+        });
+        sync(booking);
+        boolean paid = sessions.containsValue(ProviderStatus.PAID);
+        assertThat(bookingStatus(booking)).isEqualTo(paid ? "CONFIRMED" : "PENDING_PAYMENT");
+        assertThat(sessions.values().stream().filter(st -> st == ProviderStatus.PAID).count()).isLessThanOrEqualTo(1);
+        if (paid) {
+            assertThat(sessions.get(savedRef())).isEqualTo(ProviderStatus.PAID);
+            assertThat(sessions).doesNotContainValue(ProviderStatus.OPEN);
+        }
+    }
+
+    /** Scelta in gara con annullamento, sync e un pagamento: alla fine annullata, niente di aperto, ogni incasso reso. */
+    @RepeatedTest(20)
+    void choosingRacesWithCancellation() throws Exception {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        checkout(booking, "CARD");
+        List<Integer> statuses = runConcurrently(5, i -> switch (i) {
+            case 0 -> checkout(booking, "PAYPAL").status();
+            case 1 -> checkout(booking, "CARD").status();
+            case 2 -> cancel(booking).status();
+            case 3 -> {
+                pay();
+                yield 200;
+            }
+            default -> sync(booking).status();
+        });
+        assertThat(statuses).allMatch(s -> s == 200 || s == 204 || s == 503);
+        assertThat(bookingStatus(booking)).isEqualTo("CANCELLED");
+        assertThat(sessions).doesNotContainValue(ProviderStatus.OPEN);
+        sessions.forEach((ref, status) -> assertThat(refunded.containsKey(ref)).as(ref).isEqualTo(status == ProviderStatus.PAID));
+        assertThat(paymentStatus()).isIn("EXPIRED", "REFUNDED");
+    }
+
+    /** Scelta in gara con il job alla scadenza e con un pagamento dell'ultimo secondo: o confermata o annullata, mai a metà. */
+    @RepeatedTest(20)
+    void choosingRacesWithTheExpiry() throws Exception {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        checkout(booking, "CARD");
+        runConcurrently(4, i -> switch (i) {
+            case 0 -> checkout(booking, "PAYPAL").status();
+            case 1 -> {
+                pay();
+                yield 200;
+            }
+            default -> {
+                expireNow();
+                job.reconcileOpenPayments();
+                yield 200;
+            }
+        });
+        job.reconcileOpenPayments();
+        boolean paid = sessions.containsValue(ProviderStatus.PAID);
+        assertThat(bookingStatus(booking)).isEqualTo(paid ? "CONFIRMED" : "CANCELLED");
+        assertThat(sessions).doesNotContainValue(ProviderStatus.OPEN);
     }
 
     /** Il job fa scadere un pagamento vecchio e libera i posti. */
     @Test
     void jobExpiresUnpaidBookings() {
-        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        String booking = pendingBooking();
         job.reconcileOpenPayments();
         assertThat(bookingStatus(booking)).isEqualTo("PENDING_PAYMENT");
-        jdbcTemplate.update("UPDATE payments SET expires_at = now() - interval '1 minute'");
+        expireNow();
         job.reconcileOpenPayments();
         assertThat(bookingStatus(booking)).isEqualTo("CANCELLED");
         assertThat(paymentStatus()).isEqualTo("EXPIRED");
+        assertThat(sessions).doesNotContainValue(ProviderStatus.OPEN);
+    }
+
+    /** Scade anche una prenotazione di cui non si è mai scelto il metodo, senza chiamare il provider. */
+    @Test
+    void jobExpiresBookingsWithoutAMethod() {
+        String booking = id(json(book(token, UUID.randomUUID()).body()));
+        expireNow();
+        job.reconcileOpenPayments();
+        assertThat(bookingStatus(booking)).isEqualTo("CANCELLED");
+        verifyNoInteractions(provider);
     }
 
     /** Gara all'ultimo secondo: scaduta, ma Stripe dice che è stata pagata → confermata. */
     @Test
     void expiredButPaidIsConfirmed() {
-        String booking = id(json(book(token, UUID.randomUUID()).body()));
-        jdbcTemplate.update("UPDATE payments SET expires_at = now() - interval '1 minute'");
-        when(provider.expire(anyString())).thenReturn(ProviderStatus.PAID);
+        String booking = pendingBooking();
+        expireNow();
+        pay();
         job.reconcileOpenPayments();
         assertThat(bookingStatus(booking)).isEqualTo("CONFIRMED");
         assertThat(paymentStatus()).isEqualTo("PAID");
@@ -246,8 +544,8 @@ class BookingPaymentIT extends AbstractIntegrationTest {
     /** Il job conferma anche un pagamento di cui l'app non ha mai chiesto l'esito. */
     @Test
     void jobConfirmsPaidBookings() {
-        String booking = id(json(book(token, UUID.randomUUID()).body()));
-        when(provider.fetchStatus(anyString())).thenReturn(ProviderStatus.PAID);
+        String booking = pendingBooking();
+        pay();
         job.reconcileOpenPayments();
         assertThat(bookingStatus(booking)).isEqualTo("CONFIRMED");
     }
@@ -293,9 +591,8 @@ class BookingPaymentIT extends AbstractIntegrationTest {
     /** Annullamento e sync simultanei su una prenotazione appena pagata: mai annullata senza rimborso. */
     @RepeatedTest(5)
     void cancelRacingWithSyncNeverLosesTheMoney() throws Exception {
-        String booking = id(json(book(token, UUID.randomUUID()).body()));
-        when(provider.fetchStatus(anyString())).thenReturn(ProviderStatus.PAID);
-        when(provider.expire(anyString())).thenReturn(ProviderStatus.PAID);
+        String booking = pendingBooking();
+        pay();
         runConcurrently(2, i -> i == 0 ? cancel(booking).status() : sync(booking).status());
         assertThat(bookingStatus(booking)).isEqualTo("CANCELLED");
         assertThat(paymentStatus()).isEqualTo("REFUNDED");
@@ -304,13 +601,17 @@ class BookingPaymentIT extends AbstractIntegrationTest {
     /** Annullare una prenotazione in attesa chiude la sessione; se risulta pagata, la rimborsa. */
     @Test
     void cancellingAPendingBookingClosesOrRefunds() {
-        String unpaid = id(json(book(token, UUID.randomUUID()).body()));
+        String untouched = id(json(book(token, UUID.randomUUID()).body()));
+        assertThat(cancel(untouched).status()).isEqualTo(204);
+        assertThat(bookingStatus(untouched)).isEqualTo("CANCELLED");
+
+        String unpaid = pendingBooking();
         assertThat(cancel(unpaid).status()).isEqualTo(204);
         assertThat(bookingStatus(unpaid)).isEqualTo("CANCELLED");
         verify(provider, never()).refund(anyString(), any());
 
-        String paidMeanwhile = id(json(book(token, UUID.randomUUID()).body()));
-        when(provider.expire(anyString())).thenReturn(ProviderStatus.PAID);
+        String paidMeanwhile = pendingBooking();
+        pay();
         assertThat(cancel(paidMeanwhile).status()).isEqualTo(204);
         assertThat(bookingStatus(paidMeanwhile)).isEqualTo("CANCELLED");
         verify(provider, times(1)).refund(anyString(), any());
@@ -326,24 +627,26 @@ class BookingPaymentIT extends AbstractIntegrationTest {
         verify(provider, never()).refund(anyString(), any());
     }
 
-    /** Prenotazioni altrui: 404 su sync e annullamento, senza toccare il pagamento; senza token 401. */
+    /** Prenotazioni altrui: 404 su scelta, sync e annullamento, senza toccare il pagamento; senza token 401. */
     @Test
     void otherUsersGet404() {
         String booking = paidBooking();
         String other = obtainToken(Role.HIKER);
         clearInvocations(provider);
         assertThat(call(HttpMethod.POST, "/api/v1/bookings/" + booking + "/payment/sync", other, null).status()).isEqualTo(404);
+        assertThat(call(HttpMethod.POST, "/api/v1/bookings/" + booking + "/payment/checkout", other, "{\"method\":\"CARD\"}").status()).isEqualTo(404);
+        assertThat(call(HttpMethod.POST, "/api/v1/bookings/" + booking + "/payment/checkout", null, "{\"method\":\"CARD\"}").status()).isEqualTo(401);
         assertThat(call(HttpMethod.DELETE, "/api/v1/bookings/" + booking, other, null).status()).isEqualTo(404);
         assertThat(call(HttpMethod.POST, "/api/v1/bookings/" + booking + "/payment/sync", null, null).status()).isEqualTo(401);
         assertThat(paymentStatus()).isEqualTo("PAID");
-        verify(provider, never()).expire(anyString());
+        verifyNoInteractions(provider);
     }
 
     /** Cancellazione dell'account: funziona anche con Stripe giù; il job rimborsa e user_id resta NULL. */
     @Test
     void accountDeletionRefundsAndDetachesPayments() {
         paidBooking();
-        book(token, UUID.randomUUID());
+        pendingBooking();
         doThrow(DOWN).when(provider).expire(anyString());
         assertThat(call(HttpMethod.DELETE, "/api/v1/users/me", token, null).status()).isEqualTo(204);
         assertThat(jdbcTemplate.queryForList("SELECT DISTINCT status FROM bookings", String.class)).containsExactly("CANCELLED");
@@ -352,21 +655,95 @@ class BookingPaymentIT extends AbstractIntegrationTest {
 
         // Una risulta pagata e si rimborsa, l'altra si chiude.
         String paidRef = jdbcTemplate.queryForObject("SELECT provider_ref FROM payments WHERE paid_at IS NOT NULL", String.class);
-        doAnswer(call -> call.getArgument(0).equals(paidRef) ? ProviderStatus.PAID : ProviderStatus.EXPIRED)
-                .when(provider).expire(anyString());
+        stubExpire();
         job.reconcileOpenPayments();
         verify(provider, times(1)).refund(eq(paidRef), any());
         assertThat(jdbcTemplate.queryForList("SELECT status FROM payments ORDER BY status", String.class))
                 .containsExactly("EXPIRED", "REFUNDED");
     }
 
-    private String paidBooking() {
+    /** Prenotazione in attesa con la pagina della carta aperta. */
+    private String pendingBooking() {
         String booking = id(json(book(token, UUID.randomUUID()).body()));
-        when(provider.fetchStatus(anyString())).thenReturn(ProviderStatus.PAID);
-        assertThat(json(sync(booking).body()).get("status").asString()).isEqualTo("CONFIRMED");
-        // Da qui chiudere la sessione risponde che è pagata, come Stripe.
-        when(provider.expire(anyString())).thenReturn(ProviderStatus.PAID);
+        assertThat(checkout(booking, "CARD").status()).isEqualTo(200);
         return booking;
+    }
+
+    private String paidBooking() {
+        String booking = pendingBooking();
+        pay();
+        assertThat(json(sync(booking).body()).get("status").asString()).isEqualTo("CONFIRMED");
+        return booking;
+    }
+
+    /** Il provider crea le sessioni: con lo stesso pagamento e lo stesso tentativo restituisce la stessa, come Stripe. */
+    private void providerUp() {
+        doAnswer(this::createSession).when(provider).createCheckout(any(), anyInt(), any(), anyInt(), anyString(), any());
+    }
+
+    private CheckoutSession createSession(InvocationOnMock call) {
+        String ref = "cs_" + call.getArgument(0) + "_" + call.getArgument(1);
+        // Stessa chiave con un altro metodo: Stripe risponde 400.
+        assertThat(methods.computeIfAbsent(ref, r -> call.getArgument(2))).isEqualTo(call.<PaymentMethod>getArgument(2));
+        sessions.putIfAbsent(ref, ProviderStatus.OPEN);
+        return new CheckoutSession(ref, "https://checkout.stripe.com/c/pay/" + ref);
+    }
+
+    /** Esegue {@code other} mentre il provider sta creando la prima sessione. */
+    private void duringFirstCreation(Runnable other) {
+        AtomicBoolean first = new AtomicBoolean(true);
+        doAnswer(call -> {
+            CheckoutSession session = createSession(call);
+            if (first.getAndSet(false)) {
+                other.run();
+            }
+            return session;
+        }).when(provider).createCheckout(any(), anyInt(), any(), anyInt(), anyString(), any());
+    }
+
+    /** Chiudere una sessione la fa scadere, tranne se è già pagata. */
+    private void stubExpire() {
+        doAnswer(call -> sessions.computeIfPresent(call.getArgument(0),
+                (ref, status) -> status == ProviderStatus.OPEN ? ProviderStatus.EXPIRED : status)).when(provider).expire(anyString());
+    }
+
+    /** L'utente paga la sessione salvata, se è ancora aperta. */
+    private void pay() {
+        String ref = savedRef();
+        if (ref != null) {
+            sessions.computeIfPresent(ref, (key, status) -> status == ProviderStatus.OPEN ? ProviderStatus.PAID : status);
+        }
+    }
+
+    /** Porta nel passato la scadenza dei pagamenti in attesa. */
+    private void expireNow() {
+        jdbcTemplate.update("UPDATE payments SET expires_at = now() - interval '1 minute' WHERE status = 'PENDING'");
+    }
+
+    private void assertOnlySavedSessionIsOpen() {
+        List<String> open = sessions.entrySet().stream().filter(e -> e.getValue() == ProviderStatus.OPEN).map(Map.Entry::getKey).toList();
+        String saved = savedRef();
+        assertThat(open).isEqualTo(saved == null ? List.of() : List.of(saved));
+        if (saved != null) {
+            assertThat(jdbcTemplate.queryForObject("SELECT method FROM payments WHERE provider_ref = ?", String.class, saved))
+                    .isEqualTo(methods.get(saved).name());
+        }
+    }
+
+    /** Sessione salvata del pagamento più recente. */
+    private String savedRef() {
+        return jdbcTemplate.queryForObject("SELECT provider_ref FROM payments ORDER BY created_at DESC LIMIT 1", String.class);
+    }
+
+    private HttpResult checkout(String bookingId, String method) {
+        return call(HttpMethod.POST, "/api/v1/bookings/" + bookingId + "/payment/checkout", token, "{\"method\":\"%s\"}".formatted(method));
+    }
+
+    private String url(HttpResult result) {
+        assertThat(result.status()).as(result.body()).isEqualTo(200);
+        String url = json(result.body()).get("checkoutUrl").asString();
+        assertThat(url).startsWith("https://");
+        return url;
     }
 
     private void setPrice(Integer cents) {

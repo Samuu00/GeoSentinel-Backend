@@ -1497,9 +1497,54 @@ POST /api/v1/bookings/{id}/payment/sync    operationId syncBookingPayment   → 
   ancora `CONFIRMED`; account cancellato → rimborso e `payments.user_id` `NULL`
 - [x] Dal vivo con le chiavi di test: pagamento con 4242… → `CONFIRMED`; carta rifiutata (4000 0000 0000 0002) →
   resta in attesa e scade (scadenza provata spostando `expires_at`); rimborso visibile nella dashboard di test di Stripe
-- [ ] **PayPal (dopo):** `PayPalPaymentProvider` con Orders v2 (`create`, approvazione nel browser, `capture` lato
-  server al sync, `refund`), sandbox; il provider si sceglie nella richiesta di prenotazione (`provider`, default
-  `STRIPE`). Nessuna modifica a `refuge` né a `ski`
+- [x] **PayPal:** vedi M11.1 qui sotto
+
+#### M11.1 — Scelta tra carta e PayPal (deciso il 30/11, prima di M12)
+
+> PayPal passa **da Stripe** (metodo di pagamento di Checkout), non da un secondo adattatore: rimborsi, scadenze e
+> riconciliazione restano quelli di M11. Verificato il 30/11: la sandbox accetta una sessione con il solo `paypal`. La
+> schermata di PayPal nella sandbox è simulata da Stripe; PayPal vero richiederebbe di attivare l'account. Aggiornare
+> l'ADR-0029. La scelta avviene in una pagina dell'app (M13.1 del piano mobile).
+
+- **Prenotazione:** `createBooking` crea `PENDING_PAYMENT` e il pagamento, senza chiamare Stripe: niente più 503 né 409
+  `payment-expired` da quella rotta. `checkoutUrl` è `null` finché non si sceglie un metodo.
+- **Nuova rotta** `POST /api/v1/bookings/{id}/payment/checkout` (`operationId` `startBookingCheckout`), corpo
+  `{"method": "CARD" | "PAYPAL"}` → `BookingResponse` con `checkoutUrl`. 404 se non è tua, 409 `payment-expired` se il
+  tempo è finito, 503 `payment-unavailable` se Stripe non risponde. Su una prenotazione non più in attesa risponde 200
+  con lo stato attuale, senza chiamare Stripe.
+- **Stesso metodo richiesto due volte:** stessa sessione e stesso URL.
+- **Cambio di metodo:** si chiude la sessione precedente; se risulta pagata si conferma la prenotazione e **non** se ne
+  apre un'altra (nessuno paga due volte). Altrimenti la si sostituisce con un `UPDATE` condizionale
+  (`provider_ref` = quello chiuso); con 0 righe ha vinto un'altra richiesta: si chiude la sessione nuova e si rilegge.
+- **Sessione chiusa per cambiare metodo:** il sync e il job possono vederla `EXPIRED` prima della sostituzione. Non
+  devono annullare la prenotazione: una sessione scaduta conta solo se è ancora quella salvata e la **nostra** scadenza
+  è passata; altrimenti il pagamento torna senza sessione.
+- **Scadenza:** i 35 minuti restano la nostra scadenza (`expires_at`) e la fa rispettare il job, che chiude la sessione.
+  Verso Stripe `expires_at` = nostra scadenza + 31 minuti, fisso: Stripe ne vuole almeno 30 dalla creazione, quindi il
+  metodo si può scegliere e cambiare fino all'ultimo. Cade il limite dei 5 minuti (`PROVIDER_MIN_TTL`). Se il pagamento
+  arriva tra la nostra scadenza e il giro del job, conta come pagato.
+- **Dati — `V20__payment_method.sql`:** `payments.method varchar(10) NULL CHECK IN ('CARD','PAYPAL')` (`NULL` finché non
+  si sceglie; `CARD` per le righe di V19 con una sessione) e `payments.checkout_attempt integer NOT NULL DEFAULT 0`.
+- **Idempotenza verso Stripe:** chiave `checkout-<id>-<tentativo>`. Il tentativo aumenta a ogni cambio di metodo: con la
+  chiave di prima, tornando alla carta Stripe restituirebbe la vecchia sessione già chiusa.
+- **Porta:** `createCheckout` riceve anche metodo e tentativo; `payment_method_types[0]` = `card` o `paypal`. Con PayPal
+  conta sempre `payment_status = paid` (una sessione completata ma non pagata resta in attesa).
+- **Sync:** non crea più la pagina mancante, perché non conosce il metodo.
+- **Fatta il 30/11** (scritta da Claude su richiesta). Differenze: 31 minuti invece di 30 verso Stripe (scarto tra gli
+  orologi); la sessione chiusa si toglie **prima** di creare la nuova (con un 503 resterebbe salvato un URL morto) e la
+  scelta si registra prima di chiamare Stripe (stessa chiave con due metodi = 400); stesso metodo richiesto di nuovo →
+  si rilegge lo stato da Stripe; sessione completata ma non incassata → 503 sul cambio.
+- **Contratto:** `paymentMethod` (nullable) in `BookingResponse`; enum nuovo, quindi app aggiornata nello stesso giro.
+
+**Checkpoint M11.1:**
+- [x] `StripePaymentProviderTest`: metodo e chiave con il tentativo
+- [x] IT: doppio tocco sullo stesso metodo → un solo URL; carta → PayPal → carta → tre sessioni, le prime due chiuse;
+  cambio con la prima già pagata → `CONFIRMED` e nessuna nuova sessione; cambio dopo la scadenza → 409; prenotazione
+  altrui → 404; Stripe giù → 503 e poi retry
+- [x] IT di concorrenza (`@RepeatedTest(20)`): scelte diverse in parallelo, e scelta in gara con sync, job e
+  annullamento → mai due sessioni aperte, mai una prenotazione annullata dopo un pagamento senza rimborso
+- [x] Dal vivo con la sandbox: PayPal approvato → `CONFIRMED`; PayPal rifiutato → in attesa, poi carta; rimborso di un
+  pagamento PayPal
 
 ---
 

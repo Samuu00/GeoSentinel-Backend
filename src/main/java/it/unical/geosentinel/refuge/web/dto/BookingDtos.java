@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import it.unical.geosentinel.payment.domain.PaymentMethod;
 import it.unical.geosentinel.refuge.domain.BookingStatus;
 
 import java.time.Instant;
@@ -41,6 +42,15 @@ public class BookingDtos {
             Integer guests
     ) {}
     /**
+     * Scelta del metodo di pagamento.
+     *
+     * @param method carta o PayPal
+     */
+    public record StartCheckoutRequest(
+            @NotNull(message = "Payment method is required")
+            PaymentMethod method
+    ) {}
+    /**
      * Prenotazione restituita al client.
      *
      * @param id       identificativo
@@ -52,8 +62,9 @@ public class BookingDtos {
      * @param status   stato
      * @param totalPriceCents totale in centesimi copiato al momento della prenotazione, {@code null} se il
      *                        rifugio non aveva un prezzo
+     * @param paymentMethod    metodo scelto, {@code null} finché non si sceglie o se non si paga online
      * @param checkoutUrl      pagina di pagamento da aprire nel browser, solo con stato {@code PENDING_PAYMENT};
-     *                         {@code null} se la pagina non è ancora stata creata
+     *                         {@code null} finché non si sceglie un metodo
      * @param paymentExpiresAt scadenza del pagamento, solo con stato {@code PENDING_PAYMENT}
      * @param paidOnline       {@code true} se è stata pagata online; se è annullata, è stata o sarà rimborsata
      */
@@ -66,6 +77,7 @@ public class BookingDtos {
             @Schema(requiredMode = REQUIRED) int guests,
             @Schema(requiredMode = REQUIRED) BookingStatus status,
             Integer totalPriceCents,
+            PaymentMethod paymentMethod,
             String checkoutUrl,
             Instant paymentExpiresAt,
             @Schema(requiredMode = REQUIRED) boolean paidOnline

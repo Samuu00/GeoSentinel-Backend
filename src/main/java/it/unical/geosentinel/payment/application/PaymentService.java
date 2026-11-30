@@ -7,11 +7,13 @@ import it.unical.geosentinel.payment.application.port.PaymentProvider;
 import it.unical.geosentinel.payment.application.port.PaymentProvider.CheckoutSession;
 import it.unical.geosentinel.payment.application.port.PaymentProvider.ProviderStatus;
 import it.unical.geosentinel.payment.domain.Payment;
+import it.unical.geosentinel.payment.domain.PaymentMethod;
 import it.unical.geosentinel.payment.domain.PaymentStatus;
 import it.unical.geosentinel.payment.domain.PaymentTarget;
 import it.unical.geosentinel.payment.domain.PaymentTargetType;
 import it.unical.geosentinel.payment.infrastructure.persistence.PaymentRepository;
 import it.unical.geosentinel.shared.domain.exception.PaymentExpiredException;
+import it.unical.geosentinel.shared.domain.exception.PaymentUnavailableException;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
@@ -47,10 +49,15 @@ import java.util.stream.Collectors;
 public class PaymentService {
     /** Importo minimo di Stripe per l'euro: sotto, si paga in rifugio. */
     static final int MIN_AMOUNT_CENTS = 50;
-    /** Durata minima di una sessione di Stripe, contata da quando la si crea. */
-    static final Duration PROVIDER_MIN_TTL = Duration.ofMinutes(30);
-    /** Durata di un pagamento: i 5 minuti oltre il minimo servono a ritentare la creazione della sessione. */
+    /** Durata di un pagamento. La fa rispettare il job, che chiude la sessione. */
     static final Duration TTL = Duration.ofMinutes(35);
+    /**
+     * Quanto la sessione di Stripe dura più del pagamento. Stripe vuole almeno 30 minuti dalla creazione, quindi il
+     * metodo si può scegliere fino all'ultimo; il minuto in più copre la differenza tra gli orologi.
+     */
+    static final Duration PROVIDER_MARGIN = Duration.ofMinutes(31);
+    /** Quante volte si rilegge il pagamento se un'altra richiesta lo cambia nel frattempo. */
+    private static final int MAX_ROUNDS = 5;
 
     private final PaymentRepository paymentRepository;
     private final PaymentProvider provider;
@@ -93,37 +100,89 @@ public class PaymentService {
     }
 
     /**
-     * Apre la pagina di pagamento, se non è già aperta. Va chiamato dopo il commit della prenotazione. Se il
-     * pagamento è già concluso non fa nulla.
+     * Apre la pagina di pagamento con il metodo scelto. Con lo stesso metodo di prima la pagina è la stessa; con un altro
+     * si chiude la precedente e, se risulta pagata, si conferma la prenotazione senza aprirne una nuova. Non fa nulla se
+     * il pagamento non è più in attesa. Se torna senza eccezioni e il pagamento è ancora in attesa, una pagina c'è.
+     * <p>
+     * Ordine: si toglie la sessione chiusa, si registra la scelta, si crea la sessione, la si salva. Ogni passo è un
+     * {@code UPDATE} condizionale sul tentativo, quindi di due richieste in gara una sola salva la sua sessione e
+     * l'altra chiude la propria, che non è stata consegnata a nessuno.
      *
      * @param target      prenotazione da pagare
+     * @param method      metodo scelto
      * @param description testo mostrato nella pagina, identico a ogni ritentativo
-     * @throws PaymentExpiredException se non c'è più tempo per pagare
+     * @throws PaymentExpiredException     se il tempo per pagare è finito
+     * @throws PaymentUnavailableException se il provider non risponde o non ha ancora deciso un pagamento precedente
      */
-    public void openCheckout(PaymentTarget target, String description) {
+    public void startCheckout(PaymentTarget target, PaymentMethod method, String description) {
         requireNoTransaction();
-        Payment payment = find(target).orElse(null);
-        if (payment == null || payment.getStatus() != PaymentStatus.PENDING || payment.getProviderRef() != null) {
-            return;
-        }
-        // Stripe rifiuterebbe una sessione con meno di 30 minuti davanti.
-        if (clock.instant().isAfter(payment.getExpiresAt().minus(PROVIDER_MIN_TTL))) {
-            expireWithoutSession(payment);
-            // Se un altro ritentativo ha appena salvato la sessione, si può ancora pagare.
-            if (find(target).orElseThrow().getProviderRef() == null) {
-                throw new PaymentExpiredException();
+        for (int round = 0; round < MAX_ROUNDS; round++) {
+            Payment payment = find(target).orElse(null);
+            if (payment == null || payment.getStatus() != PaymentStatus.PENDING) {
+                return;
             }
-            return;
+            if (!clock.instant().isBefore(payment.getExpiresAt())) {
+                // Chiude la sessione, oppure scopre che è stata pagata in tempo.
+                reconcile(payment);
+                switch (find(target).orElseThrow().getStatus()) {
+                    case PAID -> { return; }
+                    case PENDING -> throw new PaymentUnavailableException("The previous payment is still being processed", null);
+                    default -> throw new PaymentExpiredException();
+                }
+            }
+            String ref = payment.getProviderRef();
+            if (ref == null) {
+                if (createSession(payment, method, description)) {
+                    return;
+                }
+            } else if (payment.getMethod() == method) {
+                // La sessione salvata potrebbe essere già pagata o chiusa: in questo caso l'URL non serve più.
+                reconcile(payment);
+                Payment current = find(target).orElseThrow();
+                if (current.getStatus() == PaymentStatus.PENDING && ref.equals(current.getProviderRef())) {
+                    return;
+                }
+            } else {
+                closeToChangeMethod(payment, ref);
+            }
         }
-        CheckoutSession session = provider.createCheckout(payment.getId(), payment.getAmountCents(), description, payment.getExpiresAt());
-        if (paymentRepository.attachSession(payment.getId(), session.providerRef(), session.checkoutUrl()) == 1) {
-            return;
+        throw new PaymentUnavailableException("Too many concurrent checkout requests", null);
+    }
+
+    /**
+     * Crea e salva la sessione di un pagamento che non ne ha.
+     *
+     * @return {@code true} se la sessione è quella salvata; {@code false} se ha vinto un'altra richiesta
+     */
+    private boolean createSession(Payment payment, PaymentMethod method, String description) {
+        int attempt = payment.getCheckoutAttempt();
+        // Stesso metodo: la scelta è già registrata e la creazione si ripete con la stessa chiave.
+        if (payment.getMethod() != method) {
+            if (paymentRepository.chooseMethod(payment.getId(), attempt, method) == 0) {
+                return false;
+            }
+            attempt++;
         }
-        // Un altro ritentativo ha salvato la stessa sessione, oppure il pagamento è stato chiuso: in questo caso
-        // si chiude anche la sessione, che non è stata consegnata a nessuno.
-        if (find(target).orElseThrow().getProviderRef() == null) {
-            provider.expire(session.providerRef());
-            throw new PaymentExpiredException();
+        CheckoutSession session = provider.createCheckout(payment.getId(), attempt, method, payment.getAmountCents(), description,
+                payment.getExpiresAt().plus(PROVIDER_MARGIN));
+        if (paymentRepository.attachSession(payment.getId(), attempt, session.providerRef(), session.checkoutUrl()) == 1) {
+            return true;
+        }
+        // Una richiesta gemella può aver già salvato questa stessa sessione: allora non va chiusa.
+        if (session.providerRef().equals(find(payment.target()).orElseThrow().getProviderRef())) {
+            return true;
+        }
+        provider.expire(session.providerRef());
+        return false;
+    }
+
+    /** Chiude la sessione dell'altro metodo; se è stata pagata conferma la prenotazione. */
+    private void closeToChangeMethod(Payment payment, String ref) {
+        switch (provider.expire(ref)) {
+            case PAID -> apply(paymentRepository::markPaid, payment, new PaymentSucceededEvent(payment.target()));
+            case EXPIRED -> paymentRepository.dropSession(payment.getId(), ref);
+            // Completata ma non ancora incassata: con una seconda sessione si potrebbe pagare due volte.
+            case OPEN -> throw new PaymentUnavailableException("The previous payment is still being processed", null);
         }
     }
 
@@ -179,7 +238,7 @@ public class PaymentService {
         boolean mustEnd = closing || !clock.instant().isBefore(payment.getExpiresAt());
         String ref = payment.getProviderRef();
         if (ref == null) {
-            // Nessuno ha mai ricevuto l'URL, quindi nessuno può aver pagato.
+            // Nessuno ha l'URL di una sessione aperta, quindi nessuno può pagare.
             if (mustEnd) {
                 expireWithoutSession(payment);
             }
@@ -188,6 +247,7 @@ public class PaymentService {
         ProviderStatus remote = mustEnd ? provider.expire(ref) : provider.fetchStatus(ref);
         switch (remote) {
             case PAID -> {
+                // Una sessione pagata non può essere stata sostituita: si sostituisce solo dopo averla chiusa.
                 if (closing) {
                     provider.refund(ref, payment.getId());
                     apply(paymentRepository::markRefunded, payment, new PaymentClosedEvent(payment.target()));
@@ -195,8 +255,15 @@ public class PaymentService {
                     apply(paymentRepository::markPaid, payment, new PaymentSucceededEvent(payment.target()));
                 }
             }
-            case EXPIRED -> apply((id, now) -> paymentRepository.markExpired(id, payment.getStatus(), ref), payment,
-                    new PaymentClosedEvent(payment.target()));
+            case EXPIRED -> {
+                if (mustEnd) {
+                    apply((id, now) -> paymentRepository.markExpired(id, payment.getStatus(), ref), payment,
+                            new PaymentClosedEvent(payment.target()));
+                } else {
+                    // Chiusa per cambiare metodo: c'è ancora tempo, la prenotazione resta in attesa.
+                    paymentRepository.dropSession(payment.getId(), ref);
+                }
+            }
             case OPEN -> { /* si può ancora pagare */ }
         }
     }

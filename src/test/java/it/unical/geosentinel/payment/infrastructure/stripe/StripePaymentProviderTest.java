@@ -4,10 +4,12 @@ package it.unical.geosentinel.payment.infrastructure.stripe;
 
 import it.unical.geosentinel.payment.application.PaymentProperties;
 import it.unical.geosentinel.payment.application.port.PaymentProvider.ProviderStatus;
+import it.unical.geosentinel.payment.domain.PaymentMethod;
 import it.unical.geosentinel.shared.domain.exception.PaymentUnavailableException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -52,16 +54,17 @@ class StripePaymentProviderTest {
         provider = new StripePaymentProvider(builder, new PaymentProperties(true, "sk_test_x"), JsonMapper.builder().build());
     }
 
-    /** La creazione manda importo, valuta, scadenza, solo carta, ritorno nell'app e la sua chiave di idempotenza. */
-    @Test
-    void createSendsAmountExpiryAndIdempotencyKey() {
+    /** La creazione manda importo, valuta, scadenza, il solo metodo scelto, ritorno nell'app e la chiave con il tentativo. */
+    @ParameterizedTest
+    @CsvSource({"CARD,card", "PAYPAL,paypal"})
+    void createSendsAmountExpiryMethodAndIdempotencyKey(PaymentMethod method, String stripeMethod) {
         expect(HttpMethod.POST, SESSIONS)
                 .andExpect(header("Authorization", "Bearer sk_test_x"))
                 .andExpect(header("Stripe-Version", "2024-06-20"))
-                .andExpect(header("Idempotency-Key", "checkout-" + PAYMENT))
+                .andExpect(header("Idempotency-Key", "checkout-" + PAYMENT + "-3"))
                 .andExpect(content().formDataContains(Map.of(
                         "mode", "payment",
-                        "payment_method_types[0]", "card",
+                        "payment_method_types[0]", stripeMethod,
                         "line_items[0][price_data][currency]", "eur",
                         "line_items[0][price_data][unit_amount]", "21000",
                         "expires_at", "1800000000",
@@ -70,7 +73,7 @@ class StripePaymentProviderTest {
                         "cancel_url", "geosentinel://payments/return")))
                 .andRespond(withSuccess("{\"id\":\"cs_1\",\"url\":\"https://checkout.stripe.com/c/pay/cs_1\"}", MediaType.APPLICATION_JSON));
 
-        var session = provider.createCheckout(PAYMENT, 21000, "Prenotazione Rifugio", Instant.ofEpochSecond(1_800_000_000));
+        var session = provider.createCheckout(PAYMENT, 3, method, 21000, "Prenotazione Rifugio", Instant.ofEpochSecond(1_800_000_000));
 
         assertThat(session.providerRef()).isEqualTo("cs_1");
         assertThat(session.checkoutUrl()).isEqualTo("https://checkout.stripe.com/c/pay/cs_1");

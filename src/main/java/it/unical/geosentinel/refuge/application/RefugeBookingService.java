@@ -120,8 +120,8 @@ public class RefugeBookingService {
      * Prenota posti letto in un rifugio. Il rifugio viene letto con {@code SELECT ... FOR UPDATE}, che
      * serializza le prenotazioni dello stesso rifugio: con una lettura normale due richieste potrebbero
      * vedere la stessa occupazione e prenotare entrambe, superando la capacità. Se si paga online la
-     * prenotazione nasce in attesa di pagamento; la pagina di pagamento la apre dopo il commit
-     * {@link BookingCheckoutService}, perché qui il rifugio è bloccato.
+     * prenotazione nasce in attesa di pagamento; la pagina la apre poi {@link BookingCheckoutService}, quando l'utente
+     * sceglie come pagare.
      *
      * @param userId         utente autenticato
      * @param idempotencyKey chiave di idempotenza inviata dal client

@@ -4,6 +4,7 @@ package it.unical.geosentinel.payment.infrastructure.stripe;
 
 import it.unical.geosentinel.payment.application.PaymentProperties;
 import it.unical.geosentinel.payment.application.port.PaymentProvider;
+import it.unical.geosentinel.payment.domain.PaymentMethod;
 import it.unical.geosentinel.shared.domain.exception.PaymentUnavailableException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -68,11 +69,15 @@ public class StripePaymentProvider implements PaymentProvider {
     }
 
     @Override
-    public CheckoutSession createCheckout(UUID paymentId, int amountCents, String description, Instant expiresAt) {
+    public CheckoutSession createCheckout(UUID paymentId, int attempt, PaymentMethod method, int amountCents, String description,
+                                          Instant expiresAt) {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("mode", "payment");
-        // Solo carta: gli altri metodi possono confermare l'incasso giorni dopo.
-        form.add("payment_method_types[0]", "card");
+        // Solo il metodo scelto: altri possono confermare l'incasso giorni dopo.
+        form.add("payment_method_types[0]", switch (method) {
+            case CARD -> "card";
+            case PAYPAL -> "paypal";
+        });
         form.add("line_items[0][quantity]", "1");
         form.add("line_items[0][price_data][currency]", "eur");
         form.add("line_items[0][price_data][unit_amount]", String.valueOf(amountCents));
@@ -82,7 +87,7 @@ public class StripePaymentProvider implements PaymentProvider {
         form.add("success_url", RETURN_URL);
         form.add("cancel_url", RETURN_URL);
         form.add("locale", "it");
-        JsonNode session = call(() -> post("/v1/checkout/sessions", form, "checkout-" + paymentId));
+        JsonNode session = call(() -> post("/v1/checkout/sessions", form, "checkout-" + paymentId + "-" + attempt));
         return new CheckoutSession(text(session, "id"), text(session, "url"));
     }
 

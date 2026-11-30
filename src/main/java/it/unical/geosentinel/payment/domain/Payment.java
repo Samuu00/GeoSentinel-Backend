@@ -36,6 +36,13 @@ public class Payment {
     @Enumerated(EnumType.STRING)
     @Column(name = "provider", nullable = false, updatable = false, length = 20)
     private PaymentProviderName provider;
+    /** Metodo scelto; {@code null} finché non si sceglie. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "method", length = 10)
+    private PaymentMethod method;
+    /** Numero della scelta corrente: a ogni tentativo corrisponde al massimo una sessione presso il provider. */
+    @Column(name = "checkout_attempt", nullable = false)
+    private int checkoutAttempt;
     /** Id della sessione presso il provider; {@code null} finché non è stata creata. */
     @Column(name = "provider_ref")
     private String providerRef;
@@ -47,7 +54,7 @@ public class Payment {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private PaymentStatus status;
-    /** Scadenza, fissata alla creazione e mai ricalcolata: verso Stripe deve restare identica a ogni ritentativo. */
+    /** Scadenza, fissata alla creazione e mai ricalcolata: quella inviata a Stripe ne deriva e deve restare identica a ogni ritentativo. */
     @Column(name = "expires_at", nullable = false, updatable = false)
     private Instant expiresAt;
     @Column(name = "paid_at")
@@ -89,6 +96,8 @@ public class Payment {
     public UUID getId() { return id; }
     public UUID getUserId() { return userId; }
     public UUID getTargetId() { return targetId; }
+    public PaymentMethod getMethod() { return method; }
+    public int getCheckoutAttempt() { return checkoutAttempt; }
     public String getProviderRef() { return providerRef; }
     public String getCheckoutUrl() { return checkoutUrl; }
     public int getAmountCents() { return amountCents; }

@@ -56,10 +56,12 @@ import java.util.TreeSet;
                         already created. A new key means a new action.
 
                         ## Online payment contract
-                        `createBooking` may answer with status `PENDING_PAYMENT`: open `checkoutUrl` in the system browser (never in a \
-                        web view) before `paymentExpiresAt`. The page returns to `geosentinel://payments/return`, which confirms \
-                        nothing: call `syncBookingPayment` until the status is `CONFIRMED` or `CANCELLED`. If `checkoutUrl` is null, \
-                        `syncBookingPayment` creates it. Cancelling a booking with `paidOnline` refunds it; on `503` retry the cancellation.
+                        `createBooking` may answer with status `PENDING_PAYMENT`: let the user choose a method, call \
+                        `startBookingCheckout` and open the returned `checkoutUrl` in the system browser (never in a web view) before \
+                        `paymentExpiresAt`. The same method returns the same page; another method closes the previous one. If the \
+                        answer is no longer `PENDING_PAYMENT`, open nothing. The page returns to `geosentinel://payments/return`, which confirms \
+                        nothing: call `syncBookingPayment` until the status is `CONFIRMED` or `CANCELLED`. A null `checkoutUrl` \
+                        means that no method is chosen yet. Cancelling a booking with `paidOnline` refunds it; on `503` retry the cancellation.
 
                         ## Refresh contract
                         - Send at most one `refreshTokens` request at a time (e.g. Ktor `Auth` plugin, `bearer { refreshTokens { } }`).

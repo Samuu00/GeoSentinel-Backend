@@ -3,6 +3,7 @@
 package it.unical.geosentinel.refuge.application.dto;
 
 import it.unical.geosentinel.payment.application.dto.PaymentView;
+import it.unical.geosentinel.payment.domain.PaymentMethod;
 import it.unical.geosentinel.refuge.domain.Booking;
 import it.unical.geosentinel.refuge.domain.BookingStatus;
 import it.unical.geosentinel.refuge.domain.Refuge;
@@ -127,6 +128,7 @@ public class RefugeBookingCommands {
             int guests,
             BookingStatus status,
             Integer totalPriceCents,
+            PaymentMethod paymentMethod,
             String checkoutUrl,
             Instant paymentExpiresAt,
             boolean paidOnline
@@ -147,6 +149,7 @@ public class RefugeBookingCommands {
                     b.getGuests(),
                     b.getStatus(),
                     b.getTotalPriceCents(),
+                    payment != null ? payment.method() : null,
                     awaiting ? payment.checkoutUrl() : null,
                     awaiting ? payment.expiresAt() : null,
                     payment != null && payment.paid()

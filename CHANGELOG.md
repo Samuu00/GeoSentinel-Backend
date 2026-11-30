@@ -6,6 +6,9 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
 ## [Non rilasciato]
 
 ### Aggiunto
+- Scelta tra carta e PayPal (M11.1, migrazione V20): `POST /bookings/{id}/payment/checkout` (`startBookingCheckout`) e
+  `paymentMethod` in `BookingResponse`. `createBooking` non chiama più Stripe (niente 503 né 409 `payment-expired` da
+  quella rotta) e `syncBookingPayment` non crea più la pagina: `checkoutUrl` è `null` finché non si sceglie.
 - Pagamenti online dei rifugi con Stripe in modalità di test (M11, migrazione V19, ADR-0029), spenti di default
   (`PAYMENTS_ENABLED`). Stato `PENDING_PAYMENT`, `POST /bookings/{id}/payment/sync` (`syncBookingPayment`),
   `checkoutUrl`, `paymentExpiresAt` e `paidOnline` in `BookingResponse`, `onlinePayment` in `RefugeResponse`, rimborso
