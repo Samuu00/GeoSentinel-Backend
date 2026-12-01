@@ -99,6 +99,8 @@ sono chiuse e gli arriva un'email. Email sconosciuta o senza 2FA → 404; un `AD
 | Segnalazioni | `POST /hazards`; `GET /hazards/{id}`, `/hazards/trail/{trailId}`, `/hazards/mine`, `/hazards/nearby`, `/hazards/pending`; `PATCH /{id}/status` | creazione `HIKER`, verifica e `/pending` `PARK_MANAGER` |
 | Rifugi | `GET /refuges/{id}`, `/nearby`, `/{id}/availability?guests=`; `POST`; `PATCH /{id}/capacity`, `PATCH /{id}/price` | lettura autenticata, scrittura del gestore del rifugio o `ADMIN` |
 | Prenotazioni | `POST /bookings`; `GET /bookings/my`, `/{id}`; `DELETE /{id}` | `HIKER`, solo le proprie |
+| Impianti sciistici | `GET /ski-resorts/nearby`, `/{id}`, `/{id}/availability?from=&to=&skiers=`; `PUT /{id}/settings`, `/{id}/override` (`If-Match`) | lettura pubblica, scrittura del gestore dell'impianto o `ADMIN` |
+| Skipass | `POST /ski-passes`; `GET /ski-passes/my`, `/{id}`; `POST /{id}/payment/checkout`, `/{id}/payment/sync`; `DELETE /{id}` | `HIKER`, solo i propri |
 | Ticket | `/maintenance-tickets` (creazione, ricerca, modifica, assegnazione, stati, per sentiero) | `PARK_MANAGER` |
 | SOS | `POST /sos`; `PUT /{id}/location`; `DELETE /{id}`; `GET /sos/active` | escursionista, sulla propria allerta |
 | SOS (soccorso) | `GET /sos`, `/sos/nearby`, `/sos/{id}`; `PATCH /{id}/dispatch`, `/{id}/resolve` | `RESCUE_OPERATOR` |
@@ -120,6 +122,13 @@ metodo, stessa pagina; un altro metodo chiude quella di prima. Se la risposta no
 non si apre niente; 409 `payment-expired` se il tempo è finito. L'app apre `checkoutUrl` nel browser di sistema e al
 ritorno chiama `POST /bookings/{id}/payment/sync` finché lo stato è `CONFIRMED` o `CANCELLED`. Annullare una
 prenotazione con `paidOnline` la rimborsa; con 503 `payment-unavailable` la prenotazione resta com'era e si ritenta.
+
+Gli **skipass** (M12) si pagano e si annullano allo stesso modo, sotto `/ski-passes`. Vanno da 1 a 7 giorni consecutivi,
+estremi compresi, per 1–10 sciatori, e ogni giorno deve risultare aperto (`resort-closed`). Lo stato di un impianto è
+**indicativo** (stagione o decisione del gestore, mai la neve vera), calcolato sul giorno in Italia. `cancellable` dice se
+oggi si può annullare: prima del primo giorno, o il primo giorno se l'impianto è chiuso. La `version` per `If-Match` sta
+nel corpo di `SkiResortResponse`: l'ETag delle GET pubbliche è l'hash del corpo. `PUT /settings` sostituisce tutto: un
+campo assente si toglie.
 
 Una risorsa che non si può vedere risponde 404, non 403, così l'API non rivela che esiste. Vale per
 prenotazioni, SOS e media di altri utenti e per le segnalazioni rifiutate.
@@ -152,13 +161,14 @@ inglese e possono cambiare. Gli errori di validazione aggiungono `errors[]`, con
 | `forbidden` | 403 | Ruolo insufficiente |
 | `not-found` | 404 | Risorsa inesistente o non visibile |
 | `conflict` | 409 | Vincolo di unicità violato da richieste concorrenti |
-| `capacity-exceeded` | 409 | Rifugio pieno, o capacità ridotta sotto gli ospiti già confermati |
+| `capacity-exceeded` | 409 | Rifugio o impianto pieno, o capacità ridotta sotto i posti già venduti |
 | `alert-already-taken` | 409 | Squadra già inviata su quell'allerta |
 | `concurrent-modification` | 409 | `If-Match` con una versione vecchia: rileggere e riprovare |
 | `resource-busy` | 409 | Lock non ottenuto entro 3 s: riprovare dopo `Retry-After` |
 | `account-managed` | 409 | Cancellazione self-service di un account del personale |
 | `mfa-already-enabled` | 409 | Configurazione della 2FA quando è già attiva |
 | `business-rule` | 422 | Regola di dominio violata (email già registrata, date non valide, transizione di stato vietata, password attuale errata) |
+| `resort-closed` | 422 | In uno dei giorni dello skipass l'impianto non risulta aperto |
 | `idempotency-key-reused` | 422 | Stessa `Idempotency-Key` con un body diverso |
 | `age-requirement-not-met` | 422 | Età sotto la soglia in registrazione |
 | `birth-date-required` | 422 | Primo accesso con Google senza `birthDate` |

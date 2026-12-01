@@ -51,7 +51,8 @@ finché non si rigenera:
 
 - Le migrazioni da `V1` a `V9` sono applicate e non si toccano più: ogni modifica allo schema va in una nuova `V10__...`.
 - `ddl-auto=validate` non controlla `NOT NULL` né lunghezze: vanno replicati a mano nel DDL.
-- Il seed di sviluppo `db/seed/R__local_seed.sql` è repeatable e si può modificare.
+- I seed di sviluppo in `db/seed` sono repeatable e si possono modificare; Flyway li esegue in ordine di nome, quindi gli
+  utenti stanno in `R__base_users.sql`.
 
 ## Test
 

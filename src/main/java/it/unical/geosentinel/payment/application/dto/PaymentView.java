@@ -1,4 +1,4 @@
-// Vista di un pagamento per le feature che lo usano (oggi refuge).
+// Vista di un pagamento per le feature che lo usano (refuge e ski).
 package it.unical.geosentinel.payment.application.dto;
 
 import it.unical.geosentinel.payment.domain.Payment;

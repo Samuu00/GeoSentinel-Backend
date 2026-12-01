@@ -11,6 +11,7 @@ import it.unical.geosentinel.maintenance.application.dto.MaintenanceTicketComman
 import it.unical.geosentinel.maintenance.application.dto.MaintenanceTicketCommands.TicketView;
 import it.unical.geosentinel.maintenance.domain.TicketPriority;
 import it.unical.geosentinel.maintenance.domain.TicketStatus;
+import it.unical.geosentinel.shared.web.IfMatch;
 import it.unical.geosentinel.maintenance.web.dto.MaintenanceDtos.AssignTicketRequest;
 import it.unical.geosentinel.maintenance.web.dto.MaintenanceDtos.CreateTicketRequest;
 import it.unical.geosentinel.maintenance.web.dto.MaintenanceDtos.TicketResponse;
@@ -154,7 +155,7 @@ public class MaintenanceController {
             @RequestHeader(HttpHeaders.IF_MATCH) String ifMatch,
             @Valid @RequestBody UpdateTicketRequest request
     ) {
-        TicketView updated = maintenanceService.updateDetails(id, parseVersion(ifMatch), maintenanceMapper.toCommand(request));
+        TicketView updated = maintenanceService.updateDetails(id, IfMatch.parseVersion(ifMatch), maintenanceMapper.toCommand(request));
         return withETag(ResponseEntity.ok(), updated);
     }
 
@@ -173,7 +174,7 @@ public class MaintenanceController {
             @RequestHeader(HttpHeaders.IF_MATCH) String ifMatch,
             @Valid @RequestBody AssignTicketRequest request
     ) {
-        TicketView assigned = maintenanceService.assignTicket(id, parseVersion(ifMatch), request.operatorId());
+        TicketView assigned = maintenanceService.assignTicket(id, IfMatch.parseVersion(ifMatch), request.operatorId());
         return withETag(ResponseEntity.ok(), assigned);
     }
 
@@ -192,7 +193,7 @@ public class MaintenanceController {
             @RequestHeader(HttpHeaders.IF_MATCH) String ifMatch,
             @Valid @RequestBody UpdateTicketStatusRequest request
     ) {
-        TicketView updated = maintenanceService.changeStatus(id, parseVersion(ifMatch), request.status());
+        TicketView updated = maintenanceService.changeStatus(id, IfMatch.parseVersion(ifMatch), request.status());
         return withETag(ResponseEntity.ok(), updated);
     }
 
@@ -221,29 +222,6 @@ public class MaintenanceController {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Cannot sort by '" + order.getProperty() + "'. Allowed: " + SORTABLE_FIELDS);
             }
-        }
-    }
-
-    /**
-     * Estrae la versione dall'header If-Match. Accetta la forma standard tra virgolette, il numero senza
-     * virgolette e l'ETag debole con il prefisso W/.
-     *
-     * @param ifMatch valore dell'header
-     * @return la versione numerica
-     * @throws ResponseStatusException con stato 400 se il valore non contiene un numero
-     */
-    static long parseVersion(String ifMatch) {
-        String value = ifMatch.trim();
-        if (value.startsWith("W/")) {
-            value = value.substring(2);
-        }
-        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
-            value = value.substring(1, value.length() - 1);
-        }
-        try {
-            return Long.parseLong(value);
-        } catch (NumberFormatException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "If-Match must contain the ticket version, e.g. \"3\"");
         }
     }
 }

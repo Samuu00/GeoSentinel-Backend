@@ -50,7 +50,7 @@ import java.util.TreeSet;
                         ## Retry contract
                         - `429 rate-limit-exceeded`, `409 resource-busy`, `503 storage-unavailable` and `503 payment-unavailable` carry a \
                         `Retry-After` header (seconds): wait at least that long before retrying. Other 4xx are not retried unchanged (on `401` refresh the tokens first, then retry once).
-                        - `Idempotency-Key` (required on `createBooking`, optional on `raiseSos`): generate one UUID per user \
+                        - `Idempotency-Key` (required on `createBooking` and `bookSkiPass`, optional on `raiseSos`): generate one UUID per user \
                         action and persist it until the action gets a definitive response, also across app restarts. \
                         Every retry of the same action reuses the same key: the server answers `200` with the resource \
                         already created. A new key means a new action.
@@ -61,7 +61,7 @@ import java.util.TreeSet;
                         `paymentExpiresAt`. The same method returns the same page; another method closes the previous one. If the \
                         answer is no longer `PENDING_PAYMENT`, open nothing. The page returns to `geosentinel://payments/return`, which confirms \
                         nothing: call `syncBookingPayment` until the status is `CONFIRMED` or `CANCELLED`. A null `checkoutUrl` \
-                        means that no method is chosen yet. Cancelling a booking with `paidOnline` refunds it; on `503` retry the cancellation.
+                        means that no method is chosen yet. Cancelling a booking with `paidOnline` refunds it; on `503` retry the cancellation. \n                        Ski passes work the same way, with `bookSkiPass`, `startSkiPassCheckout`, `syncSkiPassPayment` and `cancelSkiPass`.
 
                         ## Refresh contract
                         - Send at most one `refreshTokens` request at a time (e.g. Ktor `Auth` plugin, `bearer { refreshTokens { } }`).
@@ -70,7 +70,7 @@ import java.util.TreeSet;
                         - Exception for a lost response: if the connection drops before the client reads the new pair,                         it may retry with the same refresh token within 60 seconds, as long as the new token has never                         been used; the server issues a fresh pair. Never retry a refresh automatically in any other case.
 
                         ## Conditional GET
-                        Public `GET` routes under `/api/v1/trails` and `/api/v1/pois` return an `ETag` with `Cache-Control: no-cache`: \
+                        Public `GET` routes under `/api/v1/trails`, `/api/v1/pois` and `/api/v1/ski-resorts` (not `/availability`) return an `ETag` with `Cache-Control: no-cache`: \
                         send it back in `If-None-Match` to get `304 Not Modified` without a body.
 
                         ## Media upload contract
@@ -135,7 +135,7 @@ public class OpenApiConfig {
                 if (secured && method != PathItem.HttpMethod.GET) {
                     addIfMissing(operation, "409", "Conflict: concurrent modification, lock timeout or state conflict");
                 }
-                // Idempotency-Key sulle prenotazioni e If-Match sui ticket: se mancano la risposta è 428.
+                // Idempotency-Key sulle prenotazioni e If-Match su ticket e impianti: se mancano la risposta è 428.
                 if (hasHeader(operation, "Idempotency-Key", true) || hasHeader(operation, "If-Match", true)) {
                     addIfMissing(operation, "428", "Missing Idempotency-Key or If-Match header (precondition-required)");
                 }

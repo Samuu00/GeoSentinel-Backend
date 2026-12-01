@@ -80,7 +80,7 @@ UPDATE trails_out SET
 
 \echo '-- ============================================================================='
 \echo '-- Dati veri della Calabria da OpenStreetMap: sentieri (relazioni route=hiking), rifugi e bivacchi,'
-\echo '-- ripari, sorgenti e belvedere. GENERATO da tools/osm-import/import_calabria.sh: non modificare a mano.'
+\echo '-- ripari, sorgenti, belvedere e impianti sciistici. GENERATO da tools/osm-import/import_calabria.sh: non modificare a mano.'
 \echo '-- Dati © OpenStreetMap contributors, licenza ODbL (https://www.openstreetmap.org/copyright).'
 \echo '-- Solo profilo local, come R__local_seed.sql. Idempotente: ON CONFLICT DO NOTHING.'
 \echo '-- ============================================================================='
@@ -170,6 +170,41 @@ FROM (
     WHERE t -> 'tourism' IN ('alpine_hut', 'wilderness_hut') AND name IS NOT NULL
 ) a
 ORDER BY id, amenity;
+
+-- Impianti sciistici. In OpenStreetMap non ci sono aree landuse=winter_sports e molti impianti non hanno nome: le
+-- quattro località sono scritte a mano, e per ognuna si contano impianti e piste entro 3 km. L'area è l'inviluppo
+-- convesso con 50 m di margine, così è sempre un poligono. Prezzo, capienza e stagione OSM non li ha: restano NULL.
+CREATE TEMP TABLE ski_out AS
+WITH resorts(key, name, lon, lat) AS (VALUES
+    ('gambarie', 'Gambarie d''Aspromonte', 15.85, 38.16),
+    ('lorica', 'Lorica', 16.475, 39.27),
+    ('camigliatello', 'Camigliatello Silano – Monte Curcio', 16.42, 39.32),
+    -- gli impianti non hanno nome: Villaggio Palumbo è il centro abitato più vicino, a 400 m
+    ('palumbo', 'Villaggio Palumbo', 16.647, 39.187)
+),
+parts AS (
+    SELECT aerialway IN ('cable_car', 'gondola', 'mixed_lift', 'chair_lift', 'drag_lift', 't-bar', 'j-bar', 'platter',
+                         'rope_tow', 'magic_carpet') AS lift,
+           coalesce(aerialway, '') = '' AS piste, coalesce(name, osm_id::text) AS label, geom
+    FROM osm_ski_lines
+    UNION ALL
+    SELECT false, true, coalesce(name, osm_way_id::text, osm_id::text), geom FROM osm_ski_areas
+)
+SELECT md5('osm/ski/' || r.key)::uuid AS id, r.name, r.lon, r.lat,
+       count(DISTINCT p.label) FILTER (WHERE p.lift) AS lifts,
+       count(DISTINCT p.label) FILTER (WHERE p.piste) AS pistes,
+       ST_ConvexHull(ST_Buffer(ST_Collect(p.geom)::geography, 50)::geometry) AS area
+FROM resorts r
+JOIN parts p ON (p.lift OR p.piste) AND ST_DWithin(p.geom::geography, ST_SetSRID(ST_MakePoint(r.lon, r.lat), 4326)::geography, 3000)
+GROUP BY r.key, r.name, r.lon, r.lat;
+
+-- La posizione è il centro dell'area. Il gestore è quello dei dati di sviluppo.
+SELECT format(
+    'INSERT INTO ski_resorts (id, name, location, area, lifts_count, pistes_count, manager_id) VALUES (%L, %L, ST_SetSRID(ST_MakePoint(%s, %s), 4326), ST_GeomFromText(%L, 4326), %s, %s, ''00000000-0000-0000-0000-000000000002'') ON CONFLICT DO NOTHING;',
+    id, name, round(ST_X(ST_Centroid(area))::numeric, 6), round(ST_Y(ST_Centroid(area))::numeric, 6),
+    ST_AsText(ST_SimplifyPreserveTopology(area, 0.0001), 6), lifts, pistes)
+FROM ski_out
+ORDER BY name;
 
 -- In fondo al seed: ogni POI importato viene legato al sentiero più vicino entro 50 m, se c'è.
 \echo '-- Ogni POI importato si lega al sentiero più vicino entro 50 m (se c''è)'

@@ -185,6 +185,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     /**
+     * @return 422 {@code resort-closed}
+     */
+    @ExceptionHandler(ResortClosedException.class)
+    public ResponseEntity<Object> handleResortClosed(ResortClosedException ex, WebRequest request) {
+        return problem(ex, HttpStatus.UNPROCESSABLE_ENTITY, ProblemTypes.RESORT_CLOSED, "Resort closed",
+                ex.getMessage(), new HttpHeaders(), request);
+    }
+
+    /**
      * @return 422 {@code no-route}
      */
     @ExceptionHandler(NoRouteException.class)

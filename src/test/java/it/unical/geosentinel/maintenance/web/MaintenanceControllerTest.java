@@ -3,6 +3,7 @@
 // il controllo di concorrenza ottimistico. Non avvia Spring.
 package it.unical.geosentinel.maintenance.web;
 
+import it.unical.geosentinel.shared.web.IfMatch;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Sort;
 import org.springframework.web.server.ResponseStatusException;
@@ -40,10 +41,10 @@ class MaintenanceControllerTest {
      */
     @Test
     void ifMatchAcceptsQuotedWeakAndBareVersions() {
-        assertThat(MaintenanceController.parseVersion("\"3\"")).isEqualTo(3);
-        assertThat(MaintenanceController.parseVersion("W/\"3\"")).isEqualTo(3);
-        assertThat(MaintenanceController.parseVersion(" 3 ")).isEqualTo(3);
-        assertThatThrownBy(() -> MaintenanceController.parseVersion("\"abc\"")).isInstanceOf(ResponseStatusException.class);
-        assertThatThrownBy(() -> MaintenanceController.parseVersion("*")).isInstanceOf(ResponseStatusException.class);
+        assertThat(IfMatch.parseVersion("\"3\"")).isEqualTo(3);
+        assertThat(IfMatch.parseVersion("W/\"3\"")).isEqualTo(3);
+        assertThat(IfMatch.parseVersion(" 3 ")).isEqualTo(3);
+        assertThatThrownBy(() -> IfMatch.parseVersion("\"abc\"")).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> IfMatch.parseVersion("*")).isInstanceOf(ResponseStatusException.class);
     }
 }

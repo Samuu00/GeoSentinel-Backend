@@ -1,4 +1,4 @@
-// Configurazione delle GET condizionali sulle rotte pubbliche del catalogo (sentieri e POI). Le liste e
+// Configurazione delle GET condizionali sulle rotte pubbliche del catalogo (sentieri, POI e impianti). Le liste e
 // le geometrie GeoJSON possono pesare: l'app rimanda l'ultimo ETag ricevuto nell'header If-None-Match e,
 // se nulla è cambiato, riceve un 304 senza body. L'ETag è l'hash del body, quindi la query sul database
 // viene eseguita comunque: si risparmia solo il trasferimento in rete, che è ciò che conta su mobile.
@@ -22,21 +22,22 @@ public class HttpCacheConfig {
     /**
      * Crea e registra il filtro che calcola l'ETag delle risposte del catalogo.
      *
-     * @return la registrazione del filtro, limitata alle rotte sotto /api/v1/trails e /api/v1/pois
+     * @return la registrazione del filtro, limitata alle rotte sotto /api/v1/trails, /api/v1/pois e /api/v1/ski-resorts
      */
     @Bean
     public FilterRegistrationBean<ShallowEtagHeaderFilter> catalogEtagFilter() {
         ShallowEtagHeaderFilter filter = new ShallowEtagHeaderFilter() {
             /**
-             * Esclude il percorso tra due punti: contiene la posizione dell'utente, quindi la risposta
-             * non deve essere memorizzata (SecurityConfig la marca no-store) e non ha senso un ETag.
+             * Esclude il percorso tra due punti, che contiene la posizione dell'utente, e la disponibilità degli
+             * skipass, che cambia a ogni prenotazione: SecurityConfig le marca no-store e non ha senso un ETag.
              *
              * @param request richiesta in arrivo
-             * @return {@code true} se la richiesta è per la rotta del percorso
+             * @return {@code true} se la richiesta è per una di queste rotte
              */
             @Override
             protected boolean shouldNotFilter(HttpServletRequest request) {
-                return ROUTE_PATH.equals(request.getRequestURI());
+                String uri = request.getRequestURI();
+                return ROUTE_PATH.equals(uri) || uri.startsWith("/api/v1/ski-resorts/") && uri.endsWith("/availability");
             }
         };
         // ETag debole (W/"..."): Tomcat non comprime le risposte che hanno un ETag forte, quindi senza
@@ -47,7 +48,7 @@ public class HttpCacheConfig {
         // Nei pattern servlet l'asterisco finale copre anche i sotto-percorsi. Il filtro ha l'ordine di default, quindi
         // gira dopo la catena di Spring Security: le risposte 401 e 429 non passano dal calcolo
         // dell'hash. Il filtro agisce solo sulle GET con risposta 2xx.
-        registration.addUrlPatterns("/api/v1/trails/*", "/api/v1/pois/*");
+        registration.addUrlPatterns("/api/v1/trails/*", "/api/v1/pois/*", "/api/v1/ski-resorts/*");
         registration.setName("catalogEtagFilter");
         return registration;
     }

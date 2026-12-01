@@ -1,4 +1,4 @@
-// Enum di ciò che si può pagare. Lo schema ammette già SKI_PASS_BOOKING, che si aggiunge qui con M12.
+// Enum di ciò che si può pagare.
 package it.unical.geosentinel.payment.domain;
 
 /**
@@ -6,5 +6,7 @@ package it.unical.geosentinel.payment.domain;
  */
 public enum PaymentTargetType {
     /** Prenotazione di un rifugio. */
-    REFUGE_BOOKING
+    REFUGE_BOOKING,
+    /** Skipass giornaliero. */
+    SKI_PASS_BOOKING
 }

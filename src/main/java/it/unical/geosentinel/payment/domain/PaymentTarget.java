@@ -24,4 +24,12 @@ public record PaymentTarget(PaymentTargetType type, UUID id) {
     public static PaymentTarget refugeBooking(UUID bookingId) {
         return new PaymentTarget(PaymentTargetType.REFUGE_BOOKING, bookingId);
     }
+
+    /**
+     * @param bookingId skipass prenotato
+     * @return il riferimento
+     */
+    public static PaymentTarget skiPass(UUID bookingId) {
+        return new PaymentTarget(PaymentTargetType.SKI_PASS_BOOKING, bookingId);
+    }
 }

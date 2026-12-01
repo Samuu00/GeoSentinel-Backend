@@ -149,7 +149,7 @@ public abstract class AbstractIntegrationTest {
     @BeforeEach
     void cleanDatabaseAndRedis() {
         jdbcTemplate.execute("""
-                TRUNCATE device_tokens, media_object_deletions, media_files, sos_alerts, rescue_teams, maintenance_tickets, hazard_reports,
+                TRUNCATE ski_pass_bookings, ski_resorts, device_tokens, media_object_deletions, media_files, sos_alerts, rescue_teams, maintenance_tickets, hazard_reports,
                          bookings, refuges, pois, trails, refresh_tokens, users CASCADE
                 """);
         redisTemplate.execute((RedisCallback<Void>) connection -> {
@@ -385,6 +385,23 @@ public abstract class AbstractIntegrationTest {
                 VALUES (gen_random_uuid(), 'Rifugio Test', ST_SetSRID(ST_MakePoint(16.45, 39.28), 4326), ?, ?)
                 RETURNING id
                 """, UUID.class, capacity, managerId);
+    }
+
+    /**
+     * Inserisce un impianto sciistico in Calabria, aperto tutto l'anno e con un'area.
+     *
+     * @param managerId gestore, anche {@code null}
+     * @param capacity  posti al giorno
+     * @param price     prezzo al giorno in centesimi
+     * @return l'id dell'impianto creato
+     */
+    protected UUID insertSkiResort(UUID managerId, int capacity, int price) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO ski_resorts (id, name, location, area, season_start, season_end, daily_capacity, price_per_day_cents, manager_id)
+                VALUES (gen_random_uuid(), 'Impianto Test', ST_SetSRID(ST_MakePoint(16.45, 39.28), 4326),
+                        ST_GeomFromText('POLYGON((16.40 39.25, 16.50 39.25, 16.50 39.30, 16.40 39.25))', 4326), '01-01', '12-31', ?, ?, ?)
+                RETURNING id
+                """, UUID.class, capacity, price, managerId);
     }
 
     /**

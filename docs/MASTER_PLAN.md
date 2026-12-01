@@ -17,6 +17,9 @@
 > - **Audit della 2FA del 10/11** (ADR-0026, `V17__mfa_setup_email_code`): 3 piste su 5 confermate e corrette da Claude su richiesta (codice email allo setup, 2FA nel cambio password, due bucket dei tentativi, dispositivi cancellati al collegamento Google); `./mvnw verify` verde (76 unit + 189 IT); app adattata e provata sull'emulatore lo stesso giorno. Dettagli in fondo a M8.
 > - **Percorso A→B (21–22/11):** prima una rete in memoria (ADR-0027), poi GraphHopper sull'estratto OSM della Calabria (ADR-0028), sentieri `CLOSED` evitati, 503 `routing-unavailable`. Sezione "Dopo M9 — Percorso A→B".
 > - **Pianificate il 26/11:** M10 prezzo per notte dei rifugi (V18), M11 pagamenti con Stripe e poi PayPal (V19, ADR-0029), M12 impianti sciistici della Calabria con skipass giornaliero (V22), M13 stagione dei funghi e posti segnalati (V23), M14 riconoscimento dei funghi da foto con l'AI (ADR-0030). Sezione "Nuove feature" prima di §4.
+> - **Fatte:** M10 prezzo dei rifugi (27–28/11, V18), M11 pagamenti con Stripe (30/11, V19, ADR-0029), M11.1 scelta tra carta e PayPal (30/11, V20).
+> - **30/11, file cancellati dopo il commit** (V21, `media_object_deletions`): §7.4, punto 1. `./mvnw verify` verde, due IT nuovi in `MediaUploadIT`, CI verde, V21 applicata nel compose.
+> - **01/12, M12** impianti sciistici e skipass (V22, feature `ski/`): `./mvnw verify` verde, integrata nell'app (sua M14) e provata sull'emulatore con Stripe.
 > - Il simulatore delle frane (vecchia M10, ADR-0022/0023) è diventato un progetto a parte (26/11).
 > **Cosa manca, in ordine: §7.**
 > M3 e M4 verificate anche dal vivo contro MinIO e Redis del compose, M5.3 nel browser. Limiti noti accettati: vedi le note "Limite noto" in M4.2 e M2.3/M2.7.
@@ -1299,7 +1302,7 @@ Regole che valgono per tutte e cinque:
   niente colonna `currency`: si aggiunge quando servirà. Il prezzo si **copia sulla prenotazione** al momento della
   creazione: se il gestore lo cambia dopo, chi ha già prenotato paga quello di allora. Gli importi li calcola solo il
   server: il client non manda mai un importo.
-- **Migrazioni:** V1–V17 sono immutabili. V18 prezzi, V19 pagamenti, V20 metodo di pagamento, V21 oggetti da cancellare, V22 sci, V23 funghi (più il catalogo
+- **Migrazioni:** V1–V21 sono immutabili (V18 prezzi, V19 pagamenti, V20 metodo di pagamento, V21 oggetti da cancellare). V22 sci, V23 funghi (più il catalogo
   ripetibile `R__mushroom_species.sql`). `validate` non controlla `NOT NULL` né lunghezze: vanno replicati a mano.
 - **Enum nelle risposte:** `BookingStatus.PENDING_PAYMENT` e gli enum nuovi cambiano il client generato. Ogni
   milestone che ne aggiunge uno va integrata nell'app **nello stesso giro** (regola di M7.1).
@@ -1550,7 +1553,7 @@ POST /api/v1/bookings/{id}/payment/sync    operationId syncBookingPayment   → 
 
 ### Milestone 12 — Impianti sciistici della Calabria e skipass
 
-> Su M10 e M11. Il codice lo scrivi tu.
+> Su M10 e M11. Scritta da Claude su richiesta (01/12).
 
 **Obiettivo:** sulla mappa ci sono gli impianti sciistici della Calabria; per ognuno l'app dice se oggi è aperto o
 chiuso e perché; se è aperto si prenota (e si paga) lo skipass giornaliero.
@@ -1621,28 +1624,37 @@ public class SkiResortService {
 GET    /api/v1/ski-resorts/nearby             listNearbySkiResorts      (pubblica, ETag)
 GET    /api/v1/ski-resorts/{id}               getSkiResort              (pubblica, ETag)
 GET    /api/v1/ski-resorts/{id}/availability  getSkiPassAvailability    (pubblica, senza ETag: cambia a ogni prenotazione)
-PATCH  /api/v1/ski-resorts/{id}/settings      updateSkiResortSettings
+PUT    /api/v1/ski-resorts/{id}/settings      updateSkiResortSettings  (If-Match; sostituisce tutto)
 PUT    /api/v1/ski-resorts/{id}/override      setSkiResortOverride      (If-Match: c'è @Version)
 POST   /api/v1/ski-passes                     bookSkiPass               (Idempotency-Key obbligatoria)
 GET    /api/v1/ski-passes/my                  listMySkiPasses           (paginata, sort in whitelist)
 GET    /api/v1/ski-passes/{id}                getSkiPass
 DELETE /api/v1/ski-passes/{id}                cancelSkiPass
+POST   /api/v1/ski-passes/{id}/payment/checkout  startSkiPassCheckout  (carta o PayPal, come startBookingCheckout di M11.1)
 POST   /api/v1/ski-passes/{id}/payment/sync   syncSkiPassPayment
 ```
 - Errore nuovo: `resort-closed` (422: uno dei giorni richiesti è chiuso). `capacity-exceeded` (409) esiste già.
+- **Fatta l'01/12** (scritta da Claude su richiesta). Differenze dal contratto sopra:
+  - `PUT` e `If-Match` anche su `settings`: sovrascrive quattro campi, e con un `PATCH` quelli assenti sparirebbero;
+  - `version` nel corpo e non nell'ETag: con l'ETag = versione il 304 nasconderebbe il cambio di stagione;
+  - due service, `SkiResortService` e `SkiPassService`, più `SkiPassCheckoutService` fuori dalle transazioni;
+  - "oggi" è il giorno in Europe/Rome; disponibilità al massimo 31 giorni, skipass attivi al massimo 5 per utente;
+  - capienza sotto i posti venduti → 409; chiudere è sempre permesso: gli skipass restano, `cancellable` è vero anche il
+    primo giorno se l'impianto è chiuso, con rimborso. Nessun avviso automatico a chi ha lo skipass (limite noto);
+  - nessuna API crea impianti: arrivano dall'import. La quarta località è Villaggio Palumbo (a 400 m dagli impianti).
 - L'area esce come GeoJSON con un record `GeoJsonPolygon` in `shared/web/geo`, validato nel costruttore come
   `GeoJsonLineString`.
 
 **Checkpoint:**
-- [ ] `SkiResortTest`: stagione dicembre → marzo (1 gennaio aperto, 1 luglio chiuso); override scaduto ignorato;
+- [x] `SkiResortTest`: stagione dicembre → marzo (1 gennaio aperto, 1 luglio chiuso); override scaduto ignorato;
   stagione assente → `UNKNOWN`
-- [ ] IT di concorrenza (`@RepeatedTest(5)`): capienza giornaliera 10, 30 prenotazioni parallele dello stesso giorno →
+- [x] IT di concorrenza (`@RepeatedTest(5)`): capienza giornaliera 10, 30 prenotazioni parallele dello stesso giorno →
   10 × 201 e 20 × 409
-- [ ] IT: due giorni di cui uno chiuso → 422 `resort-closed`; retry con la stessa chiave → 200 e una sola riga;
+- [x] IT: due giorni di cui uno chiuso → 422 `resort-closed`; retry con la stessa chiave → 200 e una sola riga;
   annullamento di uno skipass pagato → rimborso; ETag e 304 sulla GET pubblica; account cancellato → skipass futuri
   annullati
-- [ ] Import OSM: le quattro località arrivano nel seed con l'area, il Sirino no; `MigrationIT` con V22
-- [ ] `docs/openapi.json` rigenerato; `./mvnw verify` verde
+- [x] Import OSM: le quattro località arrivano nel seed con l'area, il Sirino no; `MigrationIT` con V22
+- [x] `docs/openapi.json` rigenerato; `./mvnw verify` verde
 
 ---
 
@@ -1812,7 +1824,7 @@ M0.1 → M0.2 → M0.3 → M0.4 → M0.5
   → M7
   → M8 (2FA, V15) → M9 (foto profilo, V16)
   → percorso A→B (21–22/11: ADR-0027, poi ADR-0028 con GraphHopper)
-  → M10 (prezzi, V18) → M11 (pagamenti, V19) → M12 (sci, V22) → M13 (funghi, V23) → M14 (AI)
+  → M10 (prezzi, V18) → M11 (pagamenti, V19) → M11.1 (V20) → file dopo il commit (V21) → M12 (sci, V22) → M13 (funghi, V23) → M14 (AI)
 ```
 Nota: `M5.1` (GlobalExceptionHandler) conviene farlo subito dopo M2, così ogni feature successiva nasce con gli errori già nel formato giusto. `AbstractIntegrationTest` (M6.1) puoi anticiparlo dopo M1 e scrivere gli IT insieme a ogni milestone. È la scelta consigliata.
 
@@ -1857,18 +1869,18 @@ Le catene di **implementazione** (`tdd-guide`, …) scriverebbero il codice al p
 ---
 
 ## 6. Come lavoriamo da qui
-M0–M9 completate e integrate nell'app (2FA e foto profilo comprese), più il percorso A→B con GraphHopper (22/11) e la pulizia per la tesi con il rate limit del login (23–24/11). Prossimo lavoro: §7, poi le nuove feature M10–M14 (pianificate il 26/11).
+M0–M9 completate e integrate nell'app (2FA e foto profilo comprese), più il percorso A→B con GraphHopper (22/11) e la pulizia per la tesi con il rate limit del login (23–24/11). Fatte anche M10, M11 e M11.1 (27–30/11) e V21. Fatta anche M12 (01/12, V22). Prossimo lavoro: M13, poi M14.
 1. Aggiungi la milestone o il task qui, con contratti e checkpoint.
 2. Scrivi il codice.
 3. Chiedimi "review <task>": leggo i file e ti restituisco problemi, rischi e correzioni, **senza riscriverti il codice**.
 4. Spunta i checkpoint e passa al task successivo.
 
-## 7. Cosa manca (aggiornato al 26/11)
+## 7. Cosa manca (aggiornato all'01/12)
 
 In ordine di priorità. I dettagli stanno nei checkpoint delle milestone; qui solo l'elenco.
 
 ### 7.0 Nuove feature (pianificate il 26/11)
-M10 prezzi → M11 pagamenti (Stripe, poi PayPal) → M12 impianti sciistici → M13 funghi → M14 riconoscimento con
+~~M10 prezzi~~ → ~~M11 e M11.1 pagamenti (carta e PayPal)~~ → ~~M12 impianti sciistici~~ → **M13 funghi (la prossima)** → M14 riconoscimento con
 l'AI. Contratti e checkpoint nella sezione "Nuove feature" prima di §4; ognuna va integrata nell'app (M12–M16 del
 piano mobile) nello stesso giro, perché aggiunge rotte ed enum al contratto.
 

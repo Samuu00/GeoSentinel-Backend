@@ -18,6 +18,7 @@ import it.unical.geosentinel.payment.application.PaymentService;
 import it.unical.geosentinel.refuge.application.RefugeBookingService;
 import it.unical.geosentinel.shared.domain.exception.AccountManagedException;
 import it.unical.geosentinel.shared.domain.exception.ResourceNotFoundException;
+import it.unical.geosentinel.ski.application.SkiPassService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
@@ -40,6 +41,7 @@ public class UserAccountService {
     private final PasswordResetTokenRepository passwordResetTokens;
     private final TokenBlacklist tokenBlacklist;
     private final RefugeBookingService refugeBookingService;
+    private final SkiPassService skiPassService;
     private final PaymentService paymentService;
     private final SosService sosService;
     private final MediaService mediaService;
@@ -55,6 +57,7 @@ public class UserAccountService {
             PasswordResetTokenRepository passwordResetTokens,
             TokenBlacklist tokenBlacklist,
             RefugeBookingService refugeBookingService,
+            SkiPassService skiPassService,
             PaymentService paymentService,
             SosService sosService,
             MediaService mediaService,
@@ -69,6 +72,7 @@ public class UserAccountService {
         this.passwordResetTokens = passwordResetTokens;
         this.tokenBlacklist = tokenBlacklist;
         this.refugeBookingService = refugeBookingService;
+        this.skiPassService = skiPassService;
         this.paymentService = paymentService;
         this.sosService = sosService;
         this.mediaService = mediaService;
@@ -143,6 +147,7 @@ public class UserAccountService {
         Instant now = clock.instant();
         refreshTokenRepository.revokeAllOfUser(userId, now);
         refugeBookingService.cancelAllFutureOf(userId);
+        skiPassService.cancelAllFutureOf(userId);
         // Dopo le prenotazioni, che ne chiedono la chiusura: rimborsi e chiusure li fa il job dopo il commit
         paymentService.deleteAllOf(userId);
         sosService.cancelActiveOf(userId);

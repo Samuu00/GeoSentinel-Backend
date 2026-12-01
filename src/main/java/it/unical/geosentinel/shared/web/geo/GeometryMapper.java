@@ -7,6 +7,7 @@ import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.geom.Point;
+import org.locationtech.jts.geom.Polygon;
 import org.mapstruct.Mapper;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -84,5 +85,20 @@ public abstract class GeometryMapper {
                 .map(coord -> List.of(coord.getX(), coord.getY()))
                 .toList();
         return GeoJsonLineString.of(positions);
+    }
+
+    /**
+     * Converte il contorno esterno di un {@link Polygon} JTS nel formato GeoJSON dell'API.
+     *
+     * @param polygon poligono JTS
+     * @return il poligono GeoJSON con posizioni {@code [lon, lat]}, oppure {@code null}
+     */
+    public GeoJsonPolygon toDto(Polygon polygon) {
+        if (polygon == null) {
+            return null;
+        }
+        return GeoJsonPolygon.of(Arrays.stream(polygon.getExteriorRing().getCoordinates())
+                .map(coord -> List.of(coord.getX(), coord.getY()))
+                .toList());
     }
 }

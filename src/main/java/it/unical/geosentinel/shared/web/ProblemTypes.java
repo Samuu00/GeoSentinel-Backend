@@ -21,6 +21,8 @@ public final class ProblemTypes {
     public static final URI BUSINESS_RULE = URI.create(BASE_URL + "business-rule");
     /** 409: posti letto del rifugio insufficienti. */
     public static final URI CAPACITY_EXCEEDED = URI.create(BASE_URL + "capacity-exceeded");
+    /** 422: in uno dei giorni richiesti l'impianto sciistico non è aperto. */
+    public static final URI RESORT_CLOSED = URI.create(BASE_URL + "resort-closed");
     /** 409: allerta SOS già presa in carico da un altro operatore. */
     public static final URI ALERT_ALREADY_TAKEN = URI.create(BASE_URL + "alert-already-taken");
     /** 409: conflitto del lock ottimistico, la risorsa va riletta. */

@@ -6,6 +6,11 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
 ## [Non rilasciato]
 
 ### Aggiunto
+- Impianti sciistici e skipass (M12, migrazione V22, feature `ski/`): `GET /ski-resorts/nearby`, `/{id}` (pubbliche, ETag)
+  e `/{id}/availability` (pubblica, `no-store`); `PUT /ski-resorts/{id}/settings` e `/override` con `If-Match`, per il
+  gestore dell'impianto o `ADMIN`; `/ski-passes` (`bookSkiPass`, `listMySkiPasses`, `getSkiPass`, `startSkiPassCheckout`,
+  `syncSkiPassPayment`, `cancelSkiPass`) con capienza giorno per giorno, pagamento e rimborso come i rifugi. Errore
+  `resort-closed` (422). Quattro località calabresi dall'import OSM.
 - Scelta tra carta e PayPal (M11.1, migrazione V20): `POST /bookings/{id}/payment/checkout` (`startBookingCheckout`) e
   `paymentMethod` in `BookingResponse`. `createBooking` non chiama più Stripe (niente 503 né 409 `payment-expired` da
   quella rotta) e `syncBookingPayment` non crea più la pagina: `checkoutUrl` è `null` finché non si sceglie.
@@ -23,11 +28,14 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
   non sono collegati. La rete si prepara all'avvio.
 
 ### Corretto
+- Profilo `local` su un database vuoto: l'avvio falliva perché i seed si eseguono in ordine di nome e i rifugi avevano un
+  gestore non ancora inserito. Gli utenti stanno ora in `R__base_users.sql`, che viene prima.
 - Possibile perdita di file (migrazione V21): foto, foto profilo e file di un account si cancellavano da MinIO prima del
   commit, e con un rollback restavano righe senza file. Ora l'oggetto si cancella dopo il commit; se MinIO non risponde
   la cancellazione riesce comunque e `MediaCleanupJob` riprova (tabella `media_object_deletions`).
 
 ### Modificato
+- `SecurityConfig.java` aveva solo terminatori di riga CR: normalizzato (git mostra tutto il file come cambiato).
 - Un numero con decimali in un campo intero del JSON (prezzo, ospiti, posti letto, quota) dà 400 invece di essere
   troncato in silenzio (`spring.jackson.deserialization.accept-float-as-int=false`).
 - Mailpit tolto dal compose (23/11/2026): le email (reset della password, 2FA) partono dal server SMTP configurato

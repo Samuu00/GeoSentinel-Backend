@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Importa i dati reali della Calabria da OpenStreetMap e genera il seed locale
-# src/main/resources/db/seed/R__calabria_osm.sql (sentieri, punti di interesse e rifugi).
+# src/main/resources/db/seed/R__calabria_osm.sql (sentieri, punti di interesse, rifugi e impianti sciistici).
 # Si lancia dalla cartella del backend, con lo stack di sviluppo acceso:
 #   bash tools/osm-import/import_calabria.sh
 # Serve Docker: l'estratto di Geofabrik viene letto da GDAL (ogr2ogr) in un container e caricato nel database
@@ -50,6 +50,10 @@ ogr multilinestrings -nln osm_routes -where "type = 'route' AND other_tags LIKE 
 echo "Aree (confine della Calabria, rifugi mappati come edificio)..."
 ogr multipolygons -nln osm_areas -where "(name = 'Calabria' AND admin_level = '4') OR tourism IN ('alpine_hut', 'wilderness_hut') OR amenity = 'shelter'"
 
+echo "Impianti di risalita e piste da sci (linee, e piste mappate come area)..."
+ogr lines -nln osm_ski_lines -where "aerialway IS NOT NULL OR other_tags LIKE '%\"piste:type\"=>\"downhill\"%'"
+ogr multipolygons -nln osm_ski_areas -where "other_tags LIKE '%\"piste:type\"=>\"downhill\"%'"
+
 echo "Seed..."
 # Genera il seed SQL eseguendo build_seed.sql sul database di appoggio.
 SEED="$ROOT/src/main/resources/db/seed/R__calabria_osm.sql"
@@ -62,4 +66,5 @@ psql_db -d osm_staging -At -q -c "SELECT json_agg(json_build_object('id', md5('o
 grep -c '^INSERT INTO trails' "$SEED" | sed 's/^/Sentieri: /'
 grep -c '^INSERT INTO pois' "$SEED" | sed 's/^/POI: /'
 grep -c '^INSERT INTO refuges' "$SEED" | sed 's/^/Rifugi: /'
+grep -c '^INSERT INTO ski_resorts' "$SEED" | sed 's/^/Impianti sciistici: /'
 echo "Fatto: $SEED (lo applica Flyway al prossimo avvio con il profilo local)"
