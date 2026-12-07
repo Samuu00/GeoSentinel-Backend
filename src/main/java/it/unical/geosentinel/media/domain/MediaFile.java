@@ -26,7 +26,7 @@ public class MediaFile extends AuditableEntity {
     @Column(name = "owner_id", nullable = false, updatable = false)
     private UUID ownerId;
     /** Chiave dell'oggetto nel bucket, generata dal server e quindi non controllabile dal client. */
-    @Column(name = "object_key", nullable = false, unique = true, updatable = false, length = 64)
+    @Column(name = "object_key", nullable = false, unique = true, length = 64)
     private String objectKey;
     /** Nome originale del file sul dispositivo dell'utente. */
     @Column(name = "original_filename", nullable = false, length = 255)
@@ -119,6 +119,20 @@ public class MediaFile extends AuditableEntity {
             throw new BusinessRuleViolationException("entityType and entityId must be provided together");
         }
         return new MediaFile(ownerId, objectKey, originalFilename, contentType, sizeBytes, entityType, entityId);
+    }
+
+    /**
+     * Sposta il file sotto una nuova chiave (l'oggetto è già stato copiato): gli URL firmati della vecchia chiave
+     * smettono di funzionare quando la vecchia chiave si cancella.
+     *
+     * @param newObjectKey nuova chiave
+     * @throws BusinessRuleViolationException se il file non è pronto
+     */
+    public void rekey(String newObjectKey) {
+        if (status != MediaStatus.READY) {
+            throw new BusinessRuleViolationException("Only a ready file can be moved");
+        }
+        this.objectKey = Objects.requireNonNull(newObjectKey, "objectKey cannot be null");
     }
 
     /**

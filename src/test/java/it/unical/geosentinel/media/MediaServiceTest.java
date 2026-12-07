@@ -61,6 +61,7 @@ class MediaServiceTest {
 
     /** Servizio sotto test. */
     private final MediaService service = new MediaService(repository, storage, mock(TrailService.class), hazards, mock(RefugeBookingService.class),
+            mock(it.unical.geosentinel.mushroom.application.MushroomSpotService.class),
             Clock.fixed(Instant.parse("2026-09-28T10:00:00Z"), ZoneOffset.UTC));
 
     /**

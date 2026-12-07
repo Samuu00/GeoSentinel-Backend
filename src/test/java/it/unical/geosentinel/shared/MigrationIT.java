@@ -17,17 +17,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MigrationIT extends AbstractIntegrationTest {
 
     /**
-     * Legge lo storico di Flyway e si aspetta tutte e sole le migrazioni versionate, da 1 a 21, nell'ordine
-     * di installazione. I dati di esempio non devono comparire.
+     * Legge lo storico di Flyway e si aspetta tutte e sole le migrazioni versionate, da 1 a 24, nell'ordine
+     * di installazione, e il solo catalogo dei funghi tra le ripetibili. I dati di esempio non devono comparire.
      */
     @Test
     void allVersionedMigrationsAreAppliedAndTheSeedIsNot() {
         List<String> versions = jdbcTemplate.queryForList(
-                "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank", String.class);
+                "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank", String.class);
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24");
 
         // Le migrazioni ripetibili con i dati di esempio (cartella db/seed) sono attive solo nel profilo
-        // "local": nel profilo di test lo storico contiene soltanto quelle versionate.
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22");
+        // "local": nel profilo di test c'è solo il catalogo dei funghi (db/migration), che serve in ogni profilo.
+        List<String> repeatables = jdbcTemplate.queryForList(
+                "SELECT script FROM flyway_schema_history WHERE success AND version IS NULL ORDER BY installed_rank", String.class);
+        assertThat(repeatables).containsExactly("R__mushroom_species.sql");
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM mushroom_species WHERE source <> ''", Integer.class)).isEqualTo(11);
     }
 
     /**

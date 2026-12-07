@@ -14,5 +14,7 @@ public enum MediaTargetType {
     /** Foto di un rifugio, caricata dal suo gestore. */
     REFUGE,
     /** Foto profilo di un utente. */
-    USER
+    USER,
+    /** Foto di un posto dei funghi: le vede chi vede il posto. */
+    MUSHROOM_SPOT
 }

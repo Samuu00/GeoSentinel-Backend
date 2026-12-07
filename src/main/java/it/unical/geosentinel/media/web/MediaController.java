@@ -130,7 +130,7 @@ public class MediaController {
      * @return 200 con i metadati, 404 se l'entità non è visibile
      */
     @GetMapping("/attached")
-    @Operation(operationId = "findAttachedMedia", summary = "Get media attachments linked to a specific entity (TRAIL or HAZARD_REPORT)", security = @SecurityRequirement(name = "bearerAuth"))
+    @Operation(operationId = "findAttachedMedia", summary = "Get media attachments linked to a specific entity (TRAIL, HAZARD_REPORT, REFUGE or MUSHROOM_SPOT)", security = @SecurityRequirement(name = "bearerAuth"))
     public ResponseEntity<List<MediaResponse>> getAttachedMedia(
             @RequestParam MediaTargetType entityType,
             @RequestParam UUID entityId

@@ -17,7 +17,9 @@ public class MediaRejectedException extends DomainException {
         /** File più grande del limite: 413 {@code media-payload-too-large}. */
         TOO_LARGE,
         /** Superata la quota di spazio dell'utente: 422 {@code media-quota-exceeded}. */
-        QUOTA_EXCEEDED }
+        QUOTA_EXCEEDED,
+        /** Troppe foto dello stesso utente sulla stessa entità: 422 {@code media-limit-reached}. */
+        LIMIT_REACHED }
 
     /** Motivo del rifiuto. */
     private final Reason reason;

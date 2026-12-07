@@ -118,6 +118,20 @@ public class MinioObjectStorage implements ObjectStorage {
      * verifica poi sull'oggetto finale.
      */
     @Override
+    public void copyObject(String sourceKey, String targetKey) {
+        try {
+            minioClient.copyObject(CopyObjectArgs.builder()
+                    .bucket(bucket)
+                    .object(targetKey)
+                    .source(SourceObject.builder().bucket(bucket).object(sourceKey).build())
+                    .build());
+        } catch (MinioException e) {
+            log.error("Failed to copy object key={}", sourceKey, e);
+            throw new StorageUnavailableException("Could not copy object", e);
+        }
+    }
+
+    @Override
     public Optional<StoredObject> promoteUpload(String objectKey) {
         String stagingKey = STAGING_PREFIX + objectKey;
         if (stat(stagingKey).isPresent()) {

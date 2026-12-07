@@ -93,4 +93,22 @@ public class MediaCommands {
             );
         }
     }
+
+    /**
+     * Foto con il suo URL firmato, per mostrarla senza un'altra richiesta.
+     *
+     * @param mediaId id della foto (per chiedere un URL nuovo quando questo scade)
+     * @param url     URL firmato, valido per poco
+     */
+    public record PhotoLink(UUID mediaId, String url) {}
+
+    /**
+     * Post di un posto dei funghi: una foto con il suo autore.
+     *
+     * @param mediaId   id della foto
+     * @param ownerId   autore
+     * @param createdAt data del post
+     * @param url       URL firmato
+     */
+    public record PostView(UUID mediaId, UUID ownerId, Instant createdAt, String url) {}
 }

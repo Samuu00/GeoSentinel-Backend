@@ -6,6 +6,20 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
 ## [Non rilasciato]
 
 ### Aggiunto
+- Funghi (M13, migrazione V23 e catalogo ripetibile `R__mushroom_species.sql`, feature `mushroom/`). Rotte:
+  - `GET /mushrooms/species` e `/mushrooms/season?date&altitude`: pubbliche, con ETag, catalogo di 11 specie con la
+    fonte su ogni riga (ISPRA, L.R. Calabria 30/2001, Ministero della Salute);
+  - `/mushroom-spots`: `createMushroomSpot`, `listNearbyMushroomSpots`, `listMyMushroomSpots`, `getMushroomSpot`,
+    `changeMushroomSpotVisibility`, `hideMushroomSpot` (gestore del parco), `deleteMushroomSpot`.
+  
+  Un posto è privato o pubblico; il gestore può nasconderlo. Non si possono creare più di 30 posti al giorno (429,
+  anche se nel frattempo se ne cancellano). Un posto che non puoi vedere risponde 404. La cancellazione dell'account
+  cancella anche i posti.
+- Foto e post dei posti dei funghi (M13.1, migrazione V24): `entityType=MUSHROOM_SPOT` in `/media`, pubblica chi vede
+  il posto (diario se privato, feed se pubblico); `GET /mushroom-spots/{id}/posts` con autore e URL firmato;
+  `SpotResponse.coverMediaId` e `coverUrl` (nullable). Le foto si cancellano con il posto; rendendolo privato o
+  nascosto i link già rilasciati smettono di funzionare. Massimo 50 foto per utente per posto (422
+  `media-limit-reached`).
 - Impianti sciistici e skipass (M12, migrazione V22, feature `ski/`): `GET /ski-resorts/nearby`, `/{id}` (pubbliche, ETag)
   e `/{id}/availability` (pubblica, `no-store`); `PUT /ski-resorts/{id}/settings` e `/override` con `If-Match`, per il
   gestore dell'impianto o `ADMIN`; `/ski-passes` (`bookSkiPass`, `listMySkiPasses`, `getSkiPass`, `startSkiPassCheckout`,

@@ -19,6 +19,7 @@ import it.unical.geosentinel.refuge.application.RefugeBookingService;
 import it.unical.geosentinel.shared.domain.exception.AccountManagedException;
 import it.unical.geosentinel.shared.domain.exception.ResourceNotFoundException;
 import it.unical.geosentinel.ski.application.SkiPassService;
+import it.unical.geosentinel.mushroom.application.MushroomSpotService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
@@ -47,6 +48,7 @@ public class UserAccountService {
     private final MediaService mediaService;
     private final DeviceService deviceService;
     private final MfaService mfaService;
+    private final MushroomSpotService mushroomSpotService;
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
 
@@ -63,6 +65,7 @@ public class UserAccountService {
             MediaService mediaService,
             DeviceService deviceService,
             MfaService mfaService,
+            MushroomSpotService mushroomSpotService,
             PasswordEncoder passwordEncoder,
             Clock clock
     ) {
@@ -78,6 +81,7 @@ public class UserAccountService {
         this.mediaService = mediaService;
         this.deviceService = deviceService;
         this.mfaService = mfaService;
+        this.mushroomSpotService = mushroomSpotService;
         this.passwordEncoder = passwordEncoder;
         this.clock = clock;
     }
@@ -157,6 +161,8 @@ public class UserAccountService {
         userIdentityRepository.deleteAllOf(userId);
         passwordResetTokens.deleteAllOf(userId);
         mfaService.deleteAllOf(userId);
+        // I posti dei funghi sono posizioni della persona: si cancellano, anche quelli pubblici
+        mushroomSpotService.deleteAllOf(userId);
         // Hash vero di un valore casuale mai restituito: nessuna password potrà più coincidere
         user.markDeleted(now, passwordEncoder.encode(UUID.randomUUID().toString()));
         // Grazie a @Version una seconda cancellazione concorrente fallisce qui (409), prima di Redis e dello storage

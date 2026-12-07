@@ -19,7 +19,7 @@
 > - **Pianificate il 26/11:** M10 prezzo per notte dei rifugi (V18), M11 pagamenti con Stripe e poi PayPal (V19, ADR-0029), M12 impianti sciistici della Calabria con skipass giornaliero (V22), M13 stagione dei funghi e posti segnalati (V23), M14 riconoscimento dei funghi da foto con l'AI (ADR-0030). Sezione "Nuove feature" prima di §4.
 > - **Fatte:** M10 prezzo dei rifugi (27–28/11, V18), M11 pagamenti con Stripe (30/11, V19, ADR-0029), M11.1 scelta tra carta e PayPal (30/11, V20).
 > - **30/11, file cancellati dopo il commit** (V21, `media_object_deletions`): §7.4, punto 1. `./mvnw verify` verde, due IT nuovi in `MediaUploadIT`, CI verde, V21 applicata nel compose.
-> - **01/12, M12** impianti sciistici e skipass (V22, feature `ski/`): `./mvnw verify` verde, integrata nell'app (sua M14) e provata sull'emulatore con Stripe.
+> - **01/12, M12** impianti sciistici e skipass (V22, feature `ski/`): `./mvnw clean verify` verde (130 unit + 395 IT), integrata nell'app (sua M14) e provata sull'emulatore con Stripe.
 > - Il simulatore delle frane (vecchia M10, ADR-0022/0023) è diventato un progetto a parte (26/11).
 > **Cosa manca, in ordine: §7.**
 > M3 e M4 verificate anche dal vivo contro MinIO e Redis del compose, M5.3 nel browser. Limiti noti accettati: vedi le note "Limite noto" in M4.2 e M2.3/M2.7.
@@ -173,7 +173,7 @@ GeoSentinel-Backend/
     │   │   │   └── web/           MediaController (/api/v1/media), dto/ MediaDtos, MediaMapper
     │   │   │
     │   │   ├── payment/      # (M11, pianificata) PaymentService, port/PaymentProvider, StripePaymentProvider, PaymentExpiryJob
-    │   │   ├── ski/          # (M12, pianificata) SkiResort, SkiPassBooking, SkiResortService
+    │   │   ├── ski/          # (M12) SkiResort, SkiPassBooking, SkiResortService, SkiPassService, SkiPassCheckoutService
     │   │   ├── mushroom/     # (M13–M14, pianificate) specie, posti, MushroomIdentifier + ClaudeMushroomIdentifier
     │   │   │
     │   │   └── notification/                         # dispositivi e push (M7.4)
@@ -190,7 +190,7 @@ GeoSentinel-Backend/
     │       ├── scripts/token_bucket.lua
     │       └── db/
     │           ├── migration/   V1__extensions.sql … V9__device_tokens.sql
-    │           └── seed/        R__local_seed.sql   (solo profilo local)
+    │           └── seed/        R__base_users.sql (per primo), R__calabria_*.sql, R__local_seed.sql   (solo profilo local)
     └── test/
         ├── java/it/unical/geosentinel/
         │   ├── support/AbstractIntegrationTest.java
@@ -1302,7 +1302,7 @@ Regole che valgono per tutte e cinque:
   niente colonna `currency`: si aggiunge quando servirà. Il prezzo si **copia sulla prenotazione** al momento della
   creazione: se il gestore lo cambia dopo, chi ha già prenotato paga quello di allora. Gli importi li calcola solo il
   server: il client non manda mai un importo.
-- **Migrazioni:** V1–V21 sono immutabili (V18 prezzi, V19 pagamenti, V20 metodo di pagamento, V21 oggetti da cancellare). V22 sci, V23 funghi (più il catalogo
+- **Migrazioni:** V1–V22 sono immutabili (V18 prezzi, V19 pagamenti, V20 metodo di pagamento, V21 oggetti da cancellare, V22 sci). V23 funghi (più il catalogo
   ripetibile `R__mushroom_species.sql`). `validate` non controlla `NOT NULL` né lunghezze: vanno replicati a mano.
 - **Enum nelle risposte:** `BookingStatus.PENDING_PAYMENT` e gli enum nuovi cambiano il client generato. Ogni
   milestone che ne aggiunge uno va integrata nell'app **nello stesso giro** (regola di M7.1).
@@ -1566,7 +1566,7 @@ quattro località:
 | Gambarie d'Aspromonte | 38,16 / 15,85 | seggiovie Gambarie–Monte Scirocco e Monte Scirocco–Nardello, skilift Telese e Nino Martino | 5 con nome (Sud, Azzurra, Nord, Telese, Nino Martino) |
 | Lorica – Monte Botte Donato (Sila Grande) | 39,27 / 16,48 | Funivia Lorica (cabinovia), seggiovia Valle del Cavaliere, skilift Valle d'Inferno 1 e 2 | 5, senza nome |
 | Camigliatello Silano – Monte Curcio (Sila Grande) | 39,32 / 16,42 | Cabinovia Monte Curcio | 3 (Rossa, Blu) |
-| Sila Piccola, 39,19 / 16,65 (probabilmente **Villaggio Palumbo**: da confermare, gli impianti non hanno nome) | 39,19 / 16,65 | 2 seggiovie, 1 skilift, 1 tappeto | 11, senza nome |
+| Sila Piccola, 39,19 / 16,65 (**Villaggio Palumbo**, confermato l'01/12: in OSM dista 381 m dagli impianti, che non hanno nome) | 39,19 / 16,65 | 2 seggiovie, 1 skilift, 1 tappeto | 11, senza nome |
 
 Il gruppo a 40,14 / 15,84 (Monte Sirino) sta in **Basilicata**, dentro il riquadro ma fuori dal confine: lo scarta
 il ritaglio sul confine regionale di `build_seed.sql`. Altre località calabresi (es. Ciricilla, la neve nordica del
@@ -1660,7 +1660,7 @@ POST   /api/v1/ski-passes/{id}/payment/sync   syncSkiPassPayment
 
 ### Milestone 13 — Funghi: stagione vicino ai sentieri e posti segnalati
 
-> Il codice lo scrivi tu. Prima dei testi per l'utente, verifica le regole vere: in Calabria la raccolta dei funghi
+> **Scritta da Claude su richiesta dell'utente (07/12).** Prima dei testi per l'utente, verifica le regole vere: in Calabria la raccolta dei funghi
 > è regolata da una **legge regionale** (autorizzazione o tesserino, giorni consentiti, chili per persona), e nei
 > parchi (Sila, Aspromonte, Pollino) valgono anche i regolamenti del parco, con zone dove è vietata. Numero della
 > legge, limiti e fonti vanno cercati e citati: non scriverli a memoria.
@@ -1686,8 +1686,58 @@ posti dove li hanno trovati, privati (un diario) o pubblici.
 - **Matcher:** in `permitAll` e in `PUBLIC_CATALOG` solo i due path esatti `GET /api/v1/mushrooms/species` e
   `GET /api/v1/mushrooms/season`, **mai** `/api/v1/mushrooms/**`: sotto lo stesso prefisso c'è `POST
   /mushrooms/identify`, che costa e deve restare autenticato.
-- Limite: 30 posti al giorno per utente (stesso stile dell'ADR-0021). Niente foto dei posti per ora: si aggiungono
-  con un `MediaTargetType` nuovo se serviranno.
+- Limite: 30 posti al giorno per utente, nel giorno di Europe/Rome. Si contano le **creazioni**, non le righe vive:
+  la review di sicurezza ha mostrato che "30, cancella, altri 30" aggirava il conteggio delle righe. Il contatore è
+  `mushroom_spot_daily_counts(user_id, day, created)`, incrementato con un upsert atomico (`INSERT … ON CONFLICT DO
+  UPDATE … RETURNING`): la riga fa da lock tra richieste simultanee e non serve un advisory lock. Il 31° posto riceve
+  `RateLimitExceededException`, cioè 429 con `Retry-After` fino alla mezzanotte di Roma, e il rollback annulla
+  l'incremento.
+- Visibilità, oscuramento e cancellazione sono `UPDATE`/`DELETE` condizionali (`hideIfPublic`, `updateVisibility`,
+  `deleteOwned`), mai modifiche dell'entità senza versione: un oscuramento simultaneo al passaggio a privato non tocca
+  nulla. `found_on` va dal 2000-01-01 a oggi; nota e codice della specie senza il carattere NUL (sarebbe un 500 di
+  PostgreSQL). Anche "`found_on` non nel futuro" usa il giorno di Roma. Niente
+  foto dei posti per ora: si aggiungono con un `MediaTargetType` nuovo se serviranno.
+- **Correzioni del 07/12 (confermate dall'utente):**
+  1. aggiunta `GET /api/v1/mushroom-spots/{id}` (`getMushroomSpot`). Risponde 404 se il posto è privato e non tuo,
+     oppure se è nascosto e non tuo;
+  2. limite giornaliero come sopra (429, non il 422 dell'ADR-0021);
+  3. `changeVisibility(PUBLIC)` su un posto nascosto **non** azzera `hidden_at`: chi l'ha segnalato non annulla la
+     decisione del gestore;
+  4. `hide` su un posto già nascosto risponde 200 senza cambiare nulla; su un posto `PRIVATE` risponde 404, perché il
+     gestore non deve sapere che esiste;
+  5. `mushroom_species` **fuori** dal `TRUNCATE` di `AbstractIntegrationTest` (`R__` non la ripopola tra un test e
+     l'altro); nel `TRUNCATE` entra solo `mushroom_spots`.
+- La risposta di un posto porta `mine` e `hidden` (per l'etichetta "Nascosto dal parco" del proprietario), mai
+  `reporterId` né `hiddenBy`.
+
+**Fonti verificate (07/12):**
+- **Regole:** L.R. Calabria 26/11/2001 n. 30, testo coordinato con le L.R. 9/2009, 47/2011 e 53/2017
+  ([PDF del Consiglio regionale](http://www.consiglioregionale.calabria.it/upload/istruttoria/legge-regionale-26-11-2001-n-30-calabria.pdf),
+  aggiornato al 26/01/2026). Cosa prevede:
+  - art. 3: misure minime del cappello, raccolta solo di giorno, dai 14 anni con tessera;
+  - art. 4: vietati rastrelli e uncini, contenitori rigidi e forati, mai buste di plastica;
+  - art. 5 e 5-ter: per i residenti tessera amatoriale con 3 kg al giorno (5 kg nei comuni montani), professionale
+    con 10 kg; per i non residenti permesso micologico-turistico (3, 7 o 30 giorni) con 3 kg;
+  - art. 5-bis: vietata nelle riserve integrali e nelle aree indicate dalla Giunta; nelle aree protette regionali
+    autorizzano gli enti gestori;
+  - Allegato D: specie protette;
+  - art. 14: sanzioni da 100 a 500 €.
+  
+  La legge non nomina i parchi nazionali: per Pollino, Sila e Aspromonte l'app rimanda alle regole dell'Ente parco
+  senza riassumerle.
+- **Catalogo:**
+  - stagione e habitat dalle schede "in Calabria da … a …" di ISPRA, MLG 184/18 e 185/18 (museo micologico di Acri);
+  - commestibili: L.R. 30/2001 art. 3 c. 1 e Allegato C;
+  - tossiche e mortali: Ministero della Salute, "I funghi: guida alla prevenzione delle intossicazioni" (F. Assisi,
+    CAV Milano);
+  - sosia: stesso opuscolo (ovolo di *A. caesarea* contro *A. phalloides*, *A. caesarea* contro *A. muscaria*).
+  
+  Entrano solo le specie che hanno **entrambe** le fonti: 11 specie, non una ventina. Le schede non danno quote,
+  quindi `altitude_min_m`/`altitude_max_m` restano NULL: con i dati veri il filtro della quota non esclude nulla
+  (la logica è comunque testata). Escluse:
+  - *A. pantherina*: la scheda di Acri è della var. *abietina*;
+  - *Cantharellus*, *Macrolepiota procera* e altre: la commestibilità sta nell'Allegato I del DPR 376/1995, di cui
+    esiste solo una scansione non leggibile.
 
 **Dati — `V23__mushrooms.sql` + `R__mushroom_species.sql`:**
 | Tabella | Contenuto |
@@ -1718,6 +1768,7 @@ GET    /api/v1/mushrooms/season?date&altitude  listMushroomsInSeason         (pu
 POST   /api/v1/mushroom-spots                  createMushroomSpot
 GET    /api/v1/mushroom-spots/nearby           listNearbyMushroomSpots
 GET    /api/v1/mushroom-spots/mine             listMyMushroomSpots           (paginata)
+GET    /api/v1/mushroom-spots/{id}             getMushroomSpot
 PATCH  /api/v1/mushroom-spots/{id}/visibility  changeMushroomSpotVisibility
 POST   /api/v1/mushroom-spots/{id}/hide        hideMushroomSpot
 DELETE /api/v1/mushroom-spots/{id}             deleteMushroomSpot
@@ -1726,12 +1777,36 @@ DELETE /api/v1/mushroom-spots/{id}             deleteMushroomSpot
   piano mobile).
 
 **Checkpoint:**
-- [ ] `MushroomSeasonServiceTest`: stagione a cavallo d'anno; quota fuori fascia esclusa; quota assente ignorata
-- [ ] IT: un posto `PRIVATE` non lo vede un altro utente (né in lista né per id); `PUBLIC` sì; nascosto dal gestore →
-  sparisce per gli altri e resta per il segnalatore; `reporterId` assente dal JSON; account cancellato → nessun posto
-  rimasto; 31° posto del giorno → 429
-- [ ] `R__mushroom_species.sql` con la fonte su ogni riga; `MigrationIT` con V23
-- [ ] `docs/openapi.json` rigenerato; `./mvnw verify` verde
+- [x] `MushroomSeasonServiceTest`: stagione a cavallo d'anno; quota fuori fascia esclusa; quota assente ignorata;
+  giorno di default nel fuso di Roma
+- [x] IT (`MushroomIT`, 8 test): un posto `PRIVATE` non lo vede un altro utente (né in lista né per id); `PUBLIC` sì;
+  nascosto dal gestore → sparisce per gli altri e resta per il segnalatore, anche se lo rimette pubblico;
+  `reporterId` assente dal JSON; account cancellato → nessun posto rimasto; 31° posto del giorno → 429, anche dopo
+  una cancellazione; 10 richieste simultanee con 25 posti già creati → esattamente 5 passano
+- [x] `R__mushroom_species.sql` con la fonte su ogni riga; `MigrationIT` con V23 e la ripetibile
+- [x] `docs/openapi.json` rigenerato; review Java e di sicurezza (07/12, nessun problema alto, correzioni applicate)
+
+#### M13.1 — Foto e post dei posti (07/12, V24, scritta da Claude su richiesta)
+- `MediaTargetType.MUSHROOM_SPOT` (V24 allarga il `CHECK` di `media_files.entity_type`). Pubblica chi vede il posto
+  (`MushroomSpotService.isVisibleTo`: proprietario sempre, gli altri solo se pubblico e non nascosto), altrimenti
+  404: un posto privato è il **diario** del proprietario, uno pubblico è un **feed** in cui pubblica chiunque lo veda.
+- `GET /mushroom-spots/{id}/posts` (`listMushroomSpotPosts`, paginato, sort solo `createdAt`): ogni post ha l'URL
+  firmato, il nome dell'autore (`UserQueryService.displayNamesOf`), `mine` e `canDelete` (autore, proprietario del
+  posto o `ADMIN`: il proprietario modera il suo feed). `SpotResponse.coverMediaId` + `coverUrl` (nullable): la
+  prima foto con il suo URL, così la griglia dell'app non fa una richiesta per riquadro (rate limit 60/min).
+- **Revoca dei link:** quando il posto diventa privato o nascosto (`MushroomSpotRestrictedEvent`) ogni foto pronta
+  si copia su una chiave nuova (`ObjectStorage.copyObject` + `MediaFile.rekey`) e la vecchia si cancella dopo il
+  commit (le nuove dopo un rollback): gli URL già rilasciati smettono subito di funzionare. Se MinIO è giù il
+  cambio di visibilità risponde 503 (fail-closed).
+- **Corse con la cancellazione:** `confirmUpload` prende il lock sul posto (`lockVisibleTo`, `PESSIMISTIC_WRITE`) e
+  ricontrolla la visibilità; se il posto non c'è più o non è più visibile la foto si cancella e risponde 404
+  (`noRollbackFor`). Cancellando un posto (`MushroomSpotDeletedEvent`) si cancellano le sue foto nella stessa
+  transazione; con l'account le cancella `MediaService.deleteAllOf`.
+- **Tetto:** 50 foto per utente per posto (pronte più upload in corso recenti), oltre 422 `media-limit-reached`.
+- [x] `MediaUploadIT`: `mushroomSpotPostsFollowVisibilityAndOldLinksAreRevoked`,
+  `photoConfirmedAfterSpotDeletionLeavesNothing`, `photosPerSpotAreLimited` (MinIO vero).
+- **Limiti noti accettati:** un telefono che ha già visto una foto la tiene nella cache di Coil; il nome di chi
+  pubblica è visibile a chi vede il posto pubblico.
 
 ---
 
@@ -1883,6 +1958,9 @@ In ordine di priorità. I dettagli stanno nei checkpoint delle milestone; qui so
 ~~M10 prezzi~~ → ~~M11 e M11.1 pagamenti (carta e PayPal)~~ → ~~M12 impianti sciistici~~ → **M13 funghi (la prossima)** → M14 riconoscimento con
 l'AI. Contratti e checkpoint nella sezione "Nuove feature" prima di §4; ognuna va integrata nell'app (M12–M16 del
 piano mobile) nello stesso giro, perché aggiunge rotte ed enum al contratto.
+
+Da provare per M12: PayPal per gli skipass (dal vivo solo la carta), push e CI verde. Limiti noti: nessun avviso a chi ha
+lo skipass quando il gestore chiude; nessun rimborso se la chiusura capita a metà di uno skipass di più giorni.
 
 ### 7.1 Infrastruttura
 1. **Immagini fissate per digest**, non solo per tag: soprattutto quelle non ufficiali (`israelhikingmap/graphhopper`,

@@ -41,6 +41,7 @@ public final class ProblemTypes {
     public static final URI MEDIA_PAYLOAD_TOO_LARGE = URI.create(BASE_URL + "media-payload-too-large");
     /** 422: quota di spazio dell'utente esaurita. */
     public static final URI MEDIA_QUOTA_EXCEEDED = URI.create(BASE_URL + "media-quota-exceeded");
+    public static final URI MEDIA_LIMIT_REACHED = URI.create(BASE_URL + "media-limit-reached");
     /** 503: object storage non raggiungibile. */
     public static final URI STORAGE_UNAVAILABLE = URI.create(BASE_URL + "storage-unavailable");
     /** 403: utente autenticato ma senza i permessi necessari. */

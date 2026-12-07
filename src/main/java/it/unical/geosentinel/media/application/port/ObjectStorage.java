@@ -52,6 +52,15 @@ public interface ObjectStorage {
     String generatePresignedDownloadUrl(String objectKey, String contentType, Duration expiration);
 
     /**
+     * Copia un oggetto sotto una nuova chiave. Serve a revocare gli URL firmati già rilasciati: puntano alla
+     * vecchia chiave, che poi si cancella.
+     *
+     * @param sourceKey chiave dell'oggetto esistente
+     * @param targetKey nuova chiave
+     */
+    void copyObject(String sourceKey, String targetKey);
+
+    /**
      * @param objectKey chiave dell'oggetto
      * @return i metadati dell'oggetto, oppure vuoto se non esiste (caricamento non ancora avvenuto)
      */

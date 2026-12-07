@@ -1,4 +1,4 @@
-// Configurazione delle GET condizionali sulle rotte pubbliche del catalogo (sentieri, POI e impianti). Le liste e
+// Configurazione delle GET condizionali sulle rotte pubbliche del catalogo (sentieri, POI, impianti e specie di funghi). Le liste e
 // le geometrie GeoJSON possono pesare: l'app rimanda l'ultimo ETag ricevuto nell'header If-None-Match e,
 // se nulla è cambiato, riceve un 304 senza body. L'ETag è l'hash del body, quindi la query sul database
 // viene eseguita comunque: si risparmia solo il trasferimento in rete, che è ciò che conta su mobile.
@@ -48,7 +48,9 @@ public class HttpCacheConfig {
         // Nei pattern servlet l'asterisco finale copre anche i sotto-percorsi. Il filtro ha l'ordine di default, quindi
         // gira dopo la catena di Spring Security: le risposte 401 e 429 non passano dal calcolo
         // dell'hash. Il filtro agisce solo sulle GET con risposta 2xx.
-        registration.addUrlPatterns("/api/v1/trails/*", "/api/v1/pois/*", "/api/v1/ski-resorts/*");
+        // Per i funghi solo i due path esatti del catalogo (come PUBLIC_CATALOG in SecurityConfig), mai /api/v1/mushrooms/*
+        registration.addUrlPatterns("/api/v1/trails/*", "/api/v1/pois/*", "/api/v1/ski-resorts/*",
+                "/api/v1/mushrooms/species", "/api/v1/mushrooms/season");
         registration.setName("catalogEtagFilter");
         return registration;
     }

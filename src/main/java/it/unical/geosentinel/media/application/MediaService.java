@@ -6,26 +6,35 @@ package it.unical.geosentinel.media.application;
 
 import it.unical.geosentinel.media.application.dto.MediaCommands.InitUploadCommand;
 import it.unical.geosentinel.media.application.dto.MediaCommands.MediaFileView;
+import it.unical.geosentinel.media.application.dto.MediaCommands.PhotoLink;
+import it.unical.geosentinel.media.application.dto.MediaCommands.PostView;
 import it.unical.geosentinel.media.application.dto.MediaCommands.UploadSessionView;
-import it.unical.geosentinel.media.application.port.ObjectStorage;
 import it.unical.geosentinel.media.application.port.ObjectStorage.PresignedUpload;
 import it.unical.geosentinel.media.application.port.ObjectStorage.StoredObject;
+import it.unical.geosentinel.media.application.port.ObjectStorage;
 import it.unical.geosentinel.media.domain.MediaFile;
 import it.unical.geosentinel.media.domain.MediaPolicy;
 import it.unical.geosentinel.media.domain.MediaStatus;
 import it.unical.geosentinel.media.domain.MediaTargetType;
 import it.unical.geosentinel.media.infrastructure.persistence.MediaFileRepository;
+import it.unical.geosentinel.mushroom.application.MushroomSpotService;
+import it.unical.geosentinel.mushroom.domain.MushroomSpotDeletedEvent;
+import it.unical.geosentinel.mushroom.domain.MushroomSpotRestrictedEvent;
 import it.unical.geosentinel.refuge.application.RefugeBookingService;
 import it.unical.geosentinel.shared.domain.exception.BusinessRuleViolationException;
+import it.unical.geosentinel.shared.domain.exception.MediaRejectedException;
 import it.unical.geosentinel.shared.domain.exception.ResourceNotFoundException;
 import it.unical.geosentinel.trail.application.HazardReportService;
 import it.unical.geosentinel.trail.application.TrailService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.EventListener;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -36,7 +45,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -55,12 +68,15 @@ public class MediaService {
     private static final DateTimeFormatter KEY_PREFIX = DateTimeFormatter.ofPattern("yyyy/MM").withZone(ZoneOffset.UTC);
     /** Namespace dell'advisory lock a due chiavi usato per la quota e per la foto profilo (vedi MediaFileRepository.lockOwner). */
     private static final int QUOTA_LOCK_NAMESPACE = 7001;
+    /** Foto massime di un utente sullo stesso posto dei funghi (diario o post). */
+    static final int MAX_PHOTOS_PER_SPOT = 50;
 
     private final MediaFileRepository mediaRepository;
     private final ObjectStorage objectStorage;
     private final TrailService trailService;
     private final HazardReportService hazardReportService;
     private final RefugeBookingService refugeService;
+    private final MushroomSpotService mushroomSpotService;
     private final Clock clock;
 
     /**
@@ -69,6 +85,7 @@ public class MediaService {
      * @param trailService        service dei sentieri, per verificare i target TRAIL
      * @param hazardReportService service delle segnalazioni, per verificare i target HAZARD_REPORT
      * @param refugeService       service dei rifugi, per verificare i target REFUGE
+     * @param mushroomSpotService service dei posti dei funghi, per i target MUSHROOM_SPOT
      * @param clock               orologio dell'applicazione
      */
     public MediaService(
@@ -77,6 +94,7 @@ public class MediaService {
             TrailService trailService,
             HazardReportService hazardReportService,
             RefugeBookingService refugeService,
+            MushroomSpotService mushroomSpotService,
             Clock clock
     ) {
         this.mediaRepository = mediaRepository;
@@ -84,6 +102,7 @@ public class MediaService {
         this.trailService = trailService;
         this.hazardReportService = hazardReportService;
         this.refugeService = refugeService;
+        this.mushroomSpotService = mushroomSpotService;
         this.clock = clock;
     }
 
@@ -142,7 +161,7 @@ public class MediaService {
      * @throws AccessDeniedException     se l'utente non gestisce il rifugio indicato
      */
     @Transactional
-    @PreAuthorize("#cmd.entityType() == null or #cmd.entityType() == T(it.unical.geosentinel.media.domain.MediaTargetType).HAZARD_REPORT or #cmd.entityType() == T(it.unical.geosentinel.media.domain.MediaTargetType).USER or hasRole('PARK_MANAGER')")
+    @PreAuthorize("#cmd.entityType() == null or #cmd.entityType() == T(it.unical.geosentinel.media.domain.MediaTargetType).HAZARD_REPORT or #cmd.entityType() == T(it.unical.geosentinel.media.domain.MediaTargetType).USER or #cmd.entityType() == T(it.unical.geosentinel.media.domain.MediaTargetType).MUSHROOM_SPOT or hasRole('PARK_MANAGER')")
     public UploadSessionView initiateUpload(UUID ownerId, InitUploadCommand cmd) {
         Instant now = clock.instant();
         MediaFile mediaFile = MediaFile.initUpload(
@@ -161,6 +180,11 @@ public class MediaService {
         mediaRepository.lockOwner(QUOTA_LOCK_NAMESPACE, quotaLockKey(ownerId));
         long used = mediaRepository.sumQuotaBytes(ownerId, now.minus(UPLOAD_EXPIRATION), MediaStatus.READY, MediaStatus.PENDING_UPLOAD);
         MediaPolicy.checkQuota(used, cmd.sizeBytes());
+        if (cmd.entityType() == MediaTargetType.MUSHROOM_SPOT
+                && mediaRepository.countForLimit(cmd.entityType(), cmd.entityId(), ownerId, now.minus(UPLOAD_EXPIRATION)) >= MAX_PHOTOS_PER_SPOT) {
+            throw new MediaRejectedException(MediaRejectedException.Reason.LIMIT_REACHED,
+                    "At most " + MAX_PHOTOS_PER_SPOT + " photos per user on the same spot");
+        }
 
         MediaFile saved = mediaRepository.save(mediaFile);
         // La policy limita la dimensione a quella dichiarata e il Content-Type a quello validato: è MinIO a farli rispettare.
@@ -201,6 +225,13 @@ public class MediaService {
                     throw new ResourceNotFoundException("User", entityId);
                 }
             }
+            // Pubblica chi vede il posto: il proprietario sempre (il suo diario), gli altri se è pubblico e non
+            // nascosto (il feed). Per chi non lo vede il posto "non esiste".
+            case MUSHROOM_SPOT -> {
+                if (!mushroomSpotService.isVisibleTo(ownerId, entityId)) {
+                    throw new ResourceNotFoundException("MushroomSpot", entityId);
+                }
+            }
         }
     }
 
@@ -215,7 +246,7 @@ public class MediaService {
      * @throws ResourceNotFoundException      se il file non esiste o non è dell'utente
      * @throws BusinessRuleViolationException se lo storage non contiene ancora il file
      */
-    @Transactional
+    @Transactional(noRollbackFor = ResourceNotFoundException.class)
     public MediaFileView confirmUpload(UUID ownerId, UUID mediaId) {
         MediaFile mediaFile = mediaRepository.findByIdAndOwnerId(mediaId, ownerId)
                 .orElseThrow(() -> new ResourceNotFoundException("MediaFile", mediaId));
@@ -223,6 +254,14 @@ public class MediaService {
         // READY o QUARANTINED: la conferma è già avvenuta, è un ritentativo del client e si restituisce l'esito.
         if (mediaFile.getStatus() != MediaStatus.PENDING_UPLOAD) {
             return MediaFileView.from(mediaFile);
+        }
+
+        // Un posto cancellato o non più visibile nel frattempo: la foto non deve restare orfana né comparire. Il
+        // lock sulla riga del posto mette in fila questa conferma con la cancellazione e con il cambio di visibilità.
+        if (mediaFile.getEntityType() == MediaTargetType.MUSHROOM_SPOT
+                && !mushroomSpotService.lockVisibleTo(ownerId, mediaFile.getEntityId())) {
+            delete(List.of(mediaFile));
+            throw new ResourceNotFoundException("MushroomSpot", mediaFile.getEntityId());
         }
 
         // La verifica si fa sull'oggetto finale, dopo la promozione dallo staging: il client non può più sostituirlo.
@@ -372,7 +411,76 @@ public class MediaService {
             case HAZARD_REPORT -> hazardVisible(entityId);
             // La foto profilo la vede solo il proprietario, e questo caso lo gestisce findVisible.
             case USER -> false;
+            // Stessa regola del posto: proprietario sempre, gli altri solo se pubblico e non nascosto.
+            case MUSHROOM_SPOT -> mushroomSpotService.isVisibleTo(currentUserId(), entityId);
         };
+    }
+
+    /**
+     * Id dell'utente autenticato (il {@code sub} del JWT), {@code null} senza autenticazione.
+     *
+     * @return l'id, oppure {@code null}
+     */
+    private static UUID currentUserId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(auth.getName());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Cancella le foto di un posto dei funghi appena cancellato, nella stessa transazione: se la cancellazione
+     * del posto si annulla, restano anche le foto.
+     *
+     * @param event posto cancellato
+     */
+    @EventListener
+    @Transactional
+    public void onMushroomSpotDeleted(MushroomSpotDeletedEvent event) {
+        delete(mediaRepository.findByEntityTypeAndEntityId(MediaTargetType.MUSHROOM_SPOT, event.spotId()));
+    }
+
+    /**
+     * Un posto non è più visibile agli altri: le sue foto passano su chiavi nuove, così gli URL firmati già
+     * rilasciati (validi qualche minuto) smettono subito di funzionare. Le copie si fanno prima del commit; le
+     * vecchie chiavi si cancellano dopo il commit come in {@link #delete}, le nuove se la transazione si annulla.
+     *
+     * @param event posto reso privato o nascosto
+     */
+    @EventListener
+    @Transactional
+    public void onMushroomSpotRestricted(MushroomSpotRestrictedEvent event) {
+        List<MediaFile> photos = mediaRepository.findByEntityTypeAndEntityIdAndStatus(MediaTargetType.MUSHROOM_SPOT, event.spotId(), MediaStatus.READY);
+        if (photos.isEmpty()) {
+            return;
+        }
+        Instant now = clock.instant();
+        List<String> oldKeys = new ArrayList<>();
+        List<String> newKeys = new ArrayList<>();
+        for (MediaFile photo : photos) {
+            String newKey = generateObjectKey(now, photo.getContentType());
+            objectStorage.copyObject(photo.getObjectKey(), newKey);
+            oldKeys.add(photo.getObjectKey());
+            newKeys.add(newKey);
+            photo.rekey(newKey);
+        }
+        mediaRepository.flush();
+        oldKeys.forEach(mediaRepository::scheduleObjectDeletion);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                try {
+                    (status == STATUS_COMMITTED ? oldKeys : newKeys).forEach(objectStorage::deleteObject);
+                } catch (RuntimeException e) {
+                    log.warn("Object deletion failed after key rotation, the cleanup job will retry", e);
+                }
+            }
+        });
     }
 
     /**
@@ -427,6 +535,46 @@ public class MediaService {
     }
 
     /**
+     * Copertina di ogni entità: la sua prima foto pronta. Chi chiama deve aver già filtrato le entità visibili.
+     *
+     * @param entityType tipo delle entità
+     * @param entityIds  id delle entità
+     * @return id della copertina per ogni entità che ne ha una
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, PhotoLink> coversOf(MediaTargetType entityType, Collection<UUID> entityIds) {
+        if (entityIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, MediaFile> first = new HashMap<>();
+        mediaRepository.findByEntityTypeAndEntityIdInAndStatusOrderByCreatedAtAsc(entityType, entityIds, MediaStatus.READY)
+                .forEach(m -> first.putIfAbsent(m.getEntityId(), m));
+        Map<UUID, PhotoLink> covers = new HashMap<>();
+        first.forEach((entityId, m) -> covers.put(entityId, new PhotoLink(m.getId(), downloadUrl(m))));
+        return covers;
+    }
+
+    /**
+     * Post di un'entità, cioè le sue foto pronte con l'autore e l'URL firmato. Chi chiama deve aver già controllato
+     * che l'utente veda l'entità.
+     *
+     * @param entityType tipo dell'entità
+     * @param entityId   entità
+     * @param pageable   pagina e ordinamento
+     * @return i post
+     */
+    @Transactional(readOnly = true)
+    public Page<PostView> postsOf(MediaTargetType entityType, UUID entityId, Pageable pageable) {
+        return mediaRepository.findByEntityTypeAndEntityIdAndStatus(entityType, entityId, MediaStatus.READY, pageable)
+                .map(m -> new PostView(m.getId(), m.getOwnerId(), m.getCreatedAt(), downloadUrl(m)));
+    }
+
+    /** URL firmato per scaricare un file pronto (la firma si calcola in locale, senza chiamare lo storage). */
+    private String downloadUrl(MediaFile file) {
+        return objectStorage.generatePresignedDownloadUrl(file.getObjectKey(), file.getContentType(), DOWNLOAD_EXPIRATION);
+    }
+
+    /**
      * @param ownerId  utente autenticato
      * @param pageable paginazione e ordinamento
      * @return la pagina dei file dell'utente, in ogni stato
@@ -467,7 +615,10 @@ public class MediaService {
         MediaFile mediaFile = requesterIsAdmin
                 ? mediaRepository.findById(mediaId).orElseThrow(() -> new ResourceNotFoundException("MediaFile", mediaId))
                 : findVisible(requesterId, mediaId);
-        if (!requesterIsAdmin && !mediaFile.isOwnedBy(requesterId)) {
+        // Il proprietario di un posto può togliere i post degli altri dal suo posto.
+        boolean spotOwner = mediaFile.getEntityType() == MediaTargetType.MUSHROOM_SPOT
+                && mushroomSpotService.isOwnedBy(requesterId, mediaFile.getEntityId());
+        if (!requesterIsAdmin && !mediaFile.isOwnedBy(requesterId) && !spotOwner) {
             throw new AccessDeniedException("Only the owner or an admin can delete this media");
         }
 

@@ -225,6 +225,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                     "Media too large", ex.getMessage(), new HttpHeaders(), request);
             case QUOTA_EXCEEDED -> problem(ex, HttpStatus.UNPROCESSABLE_ENTITY, ProblemTypes.MEDIA_QUOTA_EXCEEDED,
                     "Storage quota exceeded", ex.getMessage(), new HttpHeaders(), request);
+            case LIMIT_REACHED -> problem(ex, HttpStatus.UNPROCESSABLE_ENTITY, ProblemTypes.MEDIA_LIMIT_REACHED,
+                    "Photo limit reached", ex.getMessage(), new HttpHeaders(), request);
         };
     }
 

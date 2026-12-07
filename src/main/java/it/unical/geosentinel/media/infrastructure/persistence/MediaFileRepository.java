@@ -15,6 +15,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -36,6 +37,21 @@ public interface MediaFileRepository extends JpaRepository<MediaFile, UUID> {
      * @return i file allegati all'entità in quello stato
      */
     List<MediaFile> findByEntityTypeAndEntityIdAndStatus(MediaTargetType entityType, UUID entityId, MediaStatus status);
+
+    /**
+     * @param entityType tipo dell'entità
+     * @param entityId   id dell'entità
+     * @return tutti i file allegati, in ogni stato (per cancellarli con l'entità)
+     */
+    List<MediaFile> findByEntityTypeAndEntityId(MediaTargetType entityType, UUID entityId);
+
+    /**
+     * @param entityType tipo delle entità
+     * @param entityIds  id delle entità
+     * @param status     stato dei file
+     * @return i file delle entità, dal più vecchio
+     */
+    List<MediaFile> findByEntityTypeAndEntityIdInAndStatusOrderByCreatedAtAsc(MediaTargetType entityType, Collection<UUID> entityIds, MediaStatus status);
     /**
      * @param ownerId  proprietario
      * @param pageable paginazione e ordinamento
@@ -124,4 +140,31 @@ public interface MediaFileRepository extends JpaRepository<MediaFile, UUID> {
     @Modifying
     @Query(value = "DELETE FROM media_object_deletions WHERE object_key = :key", nativeQuery = true)
     void objectDeleted(@Param("key") String objectKey);
+
+    /**
+     * Foto di un utente su un'entità che contano per il tetto: pronte, o in attesa e non ancora scadute.
+     *
+     * @param entityType     tipo dell'entità
+     * @param entityId       entità
+     * @param ownerId        utente
+     * @param pendingAfter   le attese più vecchie sono scadute e non contano
+     * @return il numero di foto
+     */
+    @Query("""
+            SELECT count(m) FROM MediaFile m
+            WHERE m.entityType = :entityType AND m.entityId = :entityId AND m.ownerId = :ownerId
+              AND (m.status = it.unical.geosentinel.media.domain.MediaStatus.READY
+                   OR (m.status = it.unical.geosentinel.media.domain.MediaStatus.PENDING_UPLOAD AND m.createdAt > :pendingAfter))
+            """)
+    long countForLimit(@Param("entityType") MediaTargetType entityType, @Param("entityId") UUID entityId,
+                       @Param("ownerId") UUID ownerId, @Param("pendingAfter") Instant pendingAfter);
+
+    /**
+     * @param entityType tipo dell'entità
+     * @param entityId   entità
+     * @param status     stato
+     * @param pageable   pagina e ordinamento
+     * @return i file dell'entità
+     */
+    Page<MediaFile> findByEntityTypeAndEntityIdAndStatus(MediaTargetType entityType, UUID entityId, MediaStatus status, Pageable pageable);
 }

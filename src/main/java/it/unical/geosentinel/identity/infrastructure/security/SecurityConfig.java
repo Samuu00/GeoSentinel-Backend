@@ -132,7 +132,7 @@ public class SecurityConfig {
             "/api/v1/auth/password-reset/confirm");
 
     /**
-     * GET pubbliche del catalogo (sentieri, POI e impianti sciistici) servite con ETag da {@code HttpCacheConfig}. Per queste si
+     * GET pubbliche del catalogo (sentieri, POI, impianti sciistici e specie di funghi) servite con ETag da {@code HttpCacheConfig}. Per queste si
      * manda {@code Cache-Control: no-cache}, che permette all'app di conservare la risposta ma la obbliga a
      * rivalidarla con {@code If-None-Match}; il {@code no-store} predefinito impedirebbe sia la cache del client
      * sia l'ETag, perché {@code ShallowEtagHeaderFilter} salta le risposte no-store. Tutte le altre rotte restano
@@ -144,7 +144,10 @@ public class SecurityConfig {
             new OrRequestMatcher(
                     PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/trails/**"),
                     PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/pois/**"),
-                    PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/ski-resorts/**")),
+                    PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/ski-resorts/**"),
+                    // Solo i due path esatti: sotto /api/v1/mushrooms ci saranno rotte che costano (M14) e restano autenticate
+                    PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/mushrooms/species"),
+                    PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/mushrooms/season")),
             new NegatedRequestMatcher(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/trails/route")),
             new NegatedRequestMatcher(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/ski-resorts/*/availability")));
 
@@ -293,7 +296,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // Il logout non è pubblico: serve l'access token da mettere nella blacklist
                         .requestMatchers(HttpMethod.POST, TOKENLESS_AUTH_PATHS.toArray(String[]::new)).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/trails/**", "/api/v1/pois/**", "/api/v1/ski-resorts/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/trails/**", "/api/v1/pois/**", "/api/v1/ski-resorts/**",
+                                "/api/v1/mushrooms/species", "/api/v1/mushrooms/season").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/actuator/health").permitAll()
                         .anyRequest().authenticated()
                     )

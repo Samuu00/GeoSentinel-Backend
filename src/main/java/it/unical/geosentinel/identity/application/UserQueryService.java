@@ -10,7 +10,10 @@ import it.unical.geosentinel.identity.infrastructure.persistence.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -43,5 +46,19 @@ public class UserQueryService {
     @Transactional(readOnly = true)
     public List<UUID> activeUserIdsWithRole(Role role) {
         return userRepository.findEnabledIdsByRole(role);
+    }
+
+    /**
+     * Nomi da mostrare accanto a contenuti pubblicati dagli utenti (i post dei posti dei funghi). Solo il nome
+     * scelto dall'utente: mai email né altri dati.
+     *
+     * @param userIds utenti
+     * @return il nome di ogni utente trovato
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, String> displayNamesOf(Collection<UUID> userIds) {
+        Map<UUID, String> names = new HashMap<>();
+        userRepository.findAllById(userIds).forEach(u -> names.put(u.getId(), u.getDisplayName()));
+        return names;
     }
 }

@@ -40,6 +40,8 @@ import tools.jackson.databind.JsonNode;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -334,6 +336,84 @@ class MediaUploadIT extends AbstractIntegrationTest {
         assertThat(call(HttpMethod.GET, "/api/v1/media/" + mediaId(second) + "/download-url", token, null).status()).isEqualTo(200);
     }
 
+    /**
+     * Posti dei funghi: su un posto privato pubblica solo il proprietario (diario) e nessun altro vede i post; su uno
+     * pubblico pubblicano tutti (feed) con il nome dell'autore. Il proprietario cancella i post degli altri, non il
+     * contrario. Quando il posto torna privato le foto cambiano chiave: l'URL firmato già dato agli altri non
+     * funziona più.
+     */
+    @Test
+    void mushroomSpotPostsFollowVisibilityAndOldLinksAreRevoked() {
+        var owner = createUser(Role.HIKER);
+        String ownerToken = tokenFor(owner);
+        String otherToken = obtainToken(Role.HIKER);
+        UUID spot = createSpot(ownerToken, "PRIVATE");
+        String posts = "/api/v1/mushroom-spots/" + spot + "/posts";
+
+        assertThat(call(HttpMethod.POST, "/api/v1/media/upload-requests", otherToken, uploadBody("MUSHROOM_SPOT", spot)).status()).isEqualTo(404);
+        uploadPhoto(ownerToken, "MUSHROOM_SPOT", spot);
+        assertThat(call(HttpMethod.GET, posts, otherToken, null).status()).isEqualTo(404);
+        JsonNode diary = json(call(HttpMethod.GET, posts, ownerToken, null).body()).get("content");
+        assertThat(diary.size()).isEqualTo(1);
+        assertThat(diary.get(0).get("mine").asBoolean()).isTrue();
+
+        assertThat(call(HttpMethod.PATCH, "/api/v1/mushroom-spots/" + spot + "/visibility", ownerToken, "{\"visibility\":\"PUBLIC\"}").status()).isEqualTo(200);
+        String otherPost = mediaId(uploadPhoto(otherToken, "MUSHROOM_SPOT", spot));
+        JsonNode feed = json(call(HttpMethod.GET, posts, otherToken, null).body()).get("content");
+        assertThat(feed.size()).isEqualTo(2);
+        JsonNode ownerPost = feed.get(1);
+        assertThat(ownerPost.get("authorName").asString()).isEqualTo(owner.getDisplayName());
+        assertThat(ownerPost.get("mine").asBoolean()).isFalse();
+        assertThat(ownerPost.get("canDelete").asBoolean()).isFalse();
+        String oldUrl = ownerPost.get("imageUrl").asString();
+        assertThat(download(oldUrl)).isEqualTo(200);
+        assertThat(call(HttpMethod.DELETE, "/api/v1/media/" + ownerPost.get("id").asString(), otherToken, null).status()).isEqualTo(403);
+
+        // Copertina con l'URL nella lista, senza altre richieste
+        JsonNode mine = json(call(HttpMethod.GET, "/api/v1/mushroom-spots/mine", ownerToken, null).body()).get("content").get(0);
+        assertThat(download(mine.get("coverUrl").asString())).isEqualTo(200);
+
+        assertThat(call(HttpMethod.PATCH, "/api/v1/mushroom-spots/" + spot + "/visibility", ownerToken, "{\"visibility\":\"PRIVATE\"}").status()).isEqualTo(200);
+        assertThat(download(oldUrl)).isIn(403, 404);
+        JsonNode after = json(call(HttpMethod.GET, posts, ownerToken, null).body()).get("content");
+        assertThat(after.size()).isEqualTo(2);
+        after.forEach(post -> assertThat(download(post.get("imageUrl").asString())).isEqualTo(200));
+        assertThat(after.get(0).get("canDelete").asBoolean()).isTrue();
+        assertThat(call(HttpMethod.DELETE, "/api/v1/media/" + otherPost, ownerToken, null).status()).isEqualTo(204);
+    }
+
+    /** Una foto confermata dopo la cancellazione del posto non resta orfana: 404, riga e oggetto cancellati. */
+    @Test
+    void photoConfirmedAfterSpotDeletionLeavesNothing() {
+        String token = obtainToken(Role.HIKER);
+        UUID spot = createSpot(token, "PRIVATE");
+        JsonNode session = requestUpload(token, JPEG.length, "MUSHROOM_SPOT", spot);
+        assertThat(postToStorage(session, Map.of(), JPEG).status()).isEqualTo(204);
+        assertThat(call(HttpMethod.DELETE, "/api/v1/mushroom-spots/" + spot, token, null).status()).isEqualTo(204);
+
+        assertThat(confirm(token, session).status()).isEqualTo(404);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM media_files", Integer.class)).isZero();
+        assertObjectGone(finalKey(session));
+    }
+
+    /** Oltre 50 foto dello stesso utente sullo stesso posto: 422 media-limit-reached. */
+    @Test
+    void photosPerSpotAreLimited() {
+        var owner = createUser(Role.HIKER);
+        String token = tokenFor(owner);
+        UUID spot = createSpot(token, "PRIVATE");
+        for (int i = 0; i < 50; i++) {
+            UUID id = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    INSERT INTO media_files (id, owner_id, object_key, original_filename, content_type, size_bytes, status, entity_type, entity_id)
+                    VALUES (?, ?, ?, 'f.jpg', 'image/jpeg', 1000, 'READY', 'MUSHROOM_SPOT', ?)
+                    """, id, owner.getId(), "2026/12/" + id + ".jpg", spot);
+        }
+        HttpResult result = call(HttpMethod.POST, "/api/v1/media/upload-requests", token, uploadBody("MUSHROOM_SPOT", spot));
+        assertThat(result.status()).isEqualTo(422);
+        assertThat(json(result.body()).get("type").asString()).endsWith("/media-limit-reached");
+    }
+
     /** Non si può caricare la foto profilo di un altro utente: la richiesta dà 404, come se l'utente non esistesse. */
     @Test
     void avatarOfAnotherUserIsNotFound() {
@@ -506,6 +586,35 @@ class MediaUploadIT extends AbstractIntegrationTest {
      * @param body   il corpo, che in caso di errore contiene il codice XML di MinIO
      */
     private record Upload(int status, String body) {
+    }
+
+    /** Crea un posto dei funghi di ieri (mai nel futuro nel fuso di Roma). */
+    private UUID createSpot(String token, String visibility) {
+        HttpResult result = call(HttpMethod.POST, "/api/v1/mushroom-spots", token, """
+                {"location":{"lat":39.3,"lon":16.5},"foundOn":"%s","visibility":"%s"}
+                """.formatted(LocalDate.now(ZoneId.of("Europe/Rome")).minusDays(1), visibility));
+        assertThat(result.status()).isEqualTo(201);
+        return UUID.fromString(json(result.body()).get("id").asString());
+    }
+
+    /** Corpo di una richiesta di caricamento di un JPEG. */
+    private static String uploadBody(String entityType, UUID entityId) {
+        return """
+                {"originalFilename":"IMG_0001.jpg","contentType":"image/jpeg","sizeBytes":%d,"entityType":"%s","entityId":"%s"}
+                """.formatted(JPEG.length, entityType, entityId);
+    }
+
+    /** Caricamento completo (richiesta, MinIO, conferma) che deve finire READY. */
+    private JsonNode uploadPhoto(String token, String entityType, UUID entityId) {
+        JsonNode session = requestUpload(token, JPEG.length, entityType, entityId);
+        assertThat(postToStorage(session, Map.of(), JPEG).status()).isEqualTo(204);
+        assertThat(json(confirm(token, session).body()).get("status").asString()).isEqualTo("READY");
+        return session;
+    }
+
+    /** Scarica con un URL firmato, come Coil nell'app. */
+    private static int download(String url) {
+        return storageClient().get().uri(URI.create(url)).exchange((req, res) -> res.getStatusCode().value());
     }
 
     /**
