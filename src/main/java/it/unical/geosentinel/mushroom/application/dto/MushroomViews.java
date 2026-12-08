@@ -67,5 +67,13 @@ public final class MushroomViews {
             return new SpotView(s.getId(), geo.toDto(s.getLocation()), s.getSpeciesCode(), s.getFoundOn(), s.getNote(),
                     s.getVisibility(), s.getReporterId().equals(requesterId), s.isHidden(), s.getCreatedAt());
         }
+
+        /**
+         * @return {@code true} se il posto è pubblico e non nascosto; altrimenti è il diario del proprietario, l'unico
+         *         che lo vede, e ne mostra solo i post
+         */
+        public boolean shared() {
+            return visibility == SpotVisibility.PUBLIC && !hidden;
+        }
     }
 }

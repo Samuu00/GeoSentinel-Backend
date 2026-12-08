@@ -78,11 +78,20 @@ public class MushroomSpotController {
         this.userQueryService = userQueryService;
     }
 
-    /** Risposta con la copertina: i posti passati sono già quelli che l'utente può vedere. */
+    /**
+     * Risposta con la copertina: i posti passati sono già quelli che l'utente può vedere. Un posto non condiviso lo vede
+     * solo il proprietario, cioè chi chiede: la sua copertina viene solo dalle sue foto.
+     */
     private List<SpotResponse> toResponses(List<SpotView> views) {
-        Map<UUID, PhotoLink> covers = mediaService.coversOf(MediaTargetType.MUSHROOM_SPOT, views.stream().map(SpotView::id).toList());
+        UUID me = currentUser.getRequiredUserId();
+        List<UUID> ids = views.stream().map(SpotView::id).toList();
+        Set<UUID> diaries = views.stream().filter(v -> !v.shared()).map(SpotView::id).collect(Collectors.toSet());
+        Map<UUID, PhotoLink> covers = mediaService.coversOf(MediaTargetType.MUSHROOM_SPOT, ids, diaries, me);
+        // Visibilità ricontrollata dopo aver letto le chiavi delle copertine: un posto reso privato nel frattempo perde la
+        // copertina. Se lo diventa dopo questo controllo, l'URL punta alla chiave vecchia, che il cambio di chiavi revoca.
+        Set<UUID> stillVisible = covers.isEmpty() ? Set.of() : spotService.visibleIdsOf(me, covers.keySet());
         return views.stream().map(v -> {
-            PhotoLink cover = covers.get(v.id());
+            PhotoLink cover = stillVisible.contains(v.id()) ? covers.get(v.id()) : null;
             return mapper.toResponse(v, cover == null ? null : cover.mediaId(), cover == null ? null : cover.url());
         }).toList();
     }
@@ -146,7 +155,8 @@ public class MushroomSpotController {
     }
 
     /**
-     * Post del posto, dal più recente: il diario del proprietario se è privato, il feed di chi lo vede se è pubblico.
+     * Post del posto, dal più recente: il diario del proprietario (solo i suoi post) se è privato o nascosto, il feed di
+     * chi lo vede se è pubblico.
      *
      * @param id       posto
      * @param pageable paginazione; si ordina solo per createdAt
@@ -162,8 +172,18 @@ public class MushroomSpotController {
         checkSort(pageable, POST_SORTABLE_FIELDS);
         UUID me = currentUser.getRequiredUserId();
         SpotView spot = spotService.get(me, id);
-        boolean moderator = spot.mine() || currentUser.isAdmin();
-        Page<PostView> page = mediaService.postsOf(MediaTargetType.MUSHROOM_SPOT, id, pageable);
+        // Posto non condiviso (privato o nascosto): lo vede solo il proprietario, ed è il suo diario con i soli suoi post.
+        // Quelli degli altri restano salvati e tornano nel feed se il posto torna pubblico.
+        Page<PostView> page = mediaService.postsOf(MediaTargetType.MUSHROOM_SPOT, id, spot.shared() ? null : me, pageable);
+        // Le chiavi delle foto sono lette in un'altra transazione: se intanto il posto è diventato privato, chi non ne è il
+        // proprietario non deve ricevere gli URL delle chiavi nuove. Si ricontrolla dopo la lettura (404 se non lo vede più);
+        // se diventa privato dopo questo controllo, gli URL puntano alle chiavi vecchie, che il cambio di chiavi revoca.
+        SpotView now = spotService.get(me, id);
+        if (now.shared() != spot.shared()) {
+            // Solo il proprietario arriva qui (gli altri non vedono un posto non condiviso): si rilegge con il filtro giusto.
+            page = mediaService.postsOf(MediaTargetType.MUSHROOM_SPOT, id, now.shared() ? null : me, pageable);
+        }
+        boolean moderator = now.mine() || currentUser.isAdmin();
         Map<UUID, String> names = userQueryService.displayNamesOf(page.getContent().stream().map(PostView::ownerId).collect(Collectors.toSet()));
         return new PagedModel<>(page.map(p -> new SpotPostResponse(p.mediaId(), p.url(), names.getOrDefault(p.ownerId(), "Unknown user"),
                 p.ownerId().equals(me), p.ownerId().equals(me) || moderator, p.createdAt())));

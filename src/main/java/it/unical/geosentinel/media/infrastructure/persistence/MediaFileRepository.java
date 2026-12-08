@@ -167,4 +167,14 @@ public interface MediaFileRepository extends JpaRepository<MediaFile, UUID> {
      * @return i file dell'entità
      */
     Page<MediaFile> findByEntityTypeAndEntityIdAndStatus(MediaTargetType entityType, UUID entityId, MediaStatus status, Pageable pageable);
+
+    /**
+     * @param entityType tipo dell'entità
+     * @param entityId   entità
+     * @param ownerId    autore dei file
+     * @param status     stato
+     * @param pageable   pagina e ordinamento
+     * @return i file dell'entità caricati da quell'utente
+     */
+    Page<MediaFile> findByEntityTypeAndEntityIdAndOwnerIdAndStatus(MediaTargetType entityType, UUID entityId, UUID ownerId, MediaStatus status, Pageable pageable);
 }

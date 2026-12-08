@@ -87,7 +87,17 @@ public class MushroomSpot extends AuditableEntity {
      * @return {@code true} se il posto è visibile
      */
     public boolean isVisibleTo(UUID userId) {
-        return reporterId.equals(userId) || visibility == SpotVisibility.PUBLIC && hiddenAt == null;
+        return reporterId.equals(userId) || isShared();
+    }
+
+    /**
+     * Dice se il posto è condiviso con gli altri, cioè pubblico e non nascosto. Se non lo è, il posto è il diario del
+     * proprietario: i post degli altri restano salvati ma non si mostrano, e tornano se il posto torna condiviso.
+     *
+     * @return {@code true} se il posto è pubblico e non nascosto
+     */
+    public boolean isShared() {
+        return visibility == SpotVisibility.PUBLIC && hiddenAt == null;
     }
 
     public boolean isHidden() { return hiddenAt != null; }

@@ -375,11 +375,39 @@ class MediaUploadIT extends AbstractIntegrationTest {
 
         assertThat(call(HttpMethod.PATCH, "/api/v1/mushroom-spots/" + spot + "/visibility", ownerToken, "{\"visibility\":\"PRIVATE\"}").status()).isEqualTo(200);
         assertThat(download(oldUrl)).isIn(403, 404);
-        JsonNode after = json(call(HttpMethod.GET, posts, ownerToken, null).body()).get("content");
-        assertThat(after.size()).isEqualTo(2);
-        after.forEach(post -> assertThat(download(post.get("imageUrl").asString())).isEqualTo(200));
-        assertThat(after.get(0).get("canDelete").asBoolean()).isTrue();
+        // Diario: solo i post del proprietario. Quello dell'altro resta suo ma il proprietario non lo vede più.
+        JsonNode diaryAgain = json(call(HttpMethod.GET, posts, ownerToken, null).body()).get("content");
+        assertThat(diaryAgain.size()).isEqualTo(1);
+        assertThat(diaryAgain.get(0).get("mine").asBoolean()).isTrue();
+        assertThat(download(diaryAgain.get(0).get("imageUrl").asString())).isEqualTo(200);
+        assertThat(call(HttpMethod.GET, "/api/v1/media/" + otherPost, ownerToken, null).status()).isEqualTo(404);
+        assertThat(call(HttpMethod.GET, "/api/v1/media/" + otherPost + "/download-url", ownerToken, null).status()).isEqualTo(404);
+        JsonNode attached = json(call(HttpMethod.GET, "/api/v1/media/attached?entityType=MUSHROOM_SPOT&entityId=" + spot, ownerToken, null).body());
+        assertThat(attached.size()).isEqualTo(1);
+        assertThat(call(HttpMethod.DELETE, "/api/v1/media/" + otherPost, ownerToken, null).status()).isEqualTo(404);
+        assertThat(call(HttpMethod.GET, "/api/v1/media/" + otherPost, otherToken, null).status()).isEqualTo(200);
+
+        // Di nuovo pubblico: il post dell'altro torna nel feed, con un link nuovo, e il proprietario lo può togliere.
+        assertThat(call(HttpMethod.PATCH, "/api/v1/mushroom-spots/" + spot + "/visibility", ownerToken, "{\"visibility\":\"PUBLIC\"}").status()).isEqualTo(200);
+        JsonNode restored = json(call(HttpMethod.GET, posts, ownerToken, null).body()).get("content");
+        assertThat(restored.size()).isEqualTo(2);
+        restored.forEach(post -> assertThat(download(post.get("imageUrl").asString())).isEqualTo(200));
         assertThat(call(HttpMethod.DELETE, "/api/v1/media/" + otherPost, ownerToken, null).status()).isEqualTo(204);
+    }
+
+    /** Copertina di un posto tornato privato: viene dalle foto del proprietario anche se la prima è di un altro. */
+    @Test
+    void diaryCoverComesFromTheOwnerPhotosOnly() {
+        String ownerToken = obtainToken(Role.HIKER);
+        String otherToken = tokenFor(createUser(Role.HIKER));
+        UUID spot = createSpot(ownerToken, "PUBLIC");
+        String otherPost = mediaId(uploadPhoto(otherToken, "MUSHROOM_SPOT", spot));
+        String ownerPost = mediaId(uploadPhoto(ownerToken, "MUSHROOM_SPOT", spot));
+        assertThat(json(call(HttpMethod.GET, "/api/v1/mushroom-spots/" + spot, ownerToken, null).body()).get("coverMediaId").asString()).isEqualTo(otherPost);
+
+        assertThat(call(HttpMethod.PATCH, "/api/v1/mushroom-spots/" + spot + "/visibility", ownerToken, "{\"visibility\":\"PRIVATE\"}").status()).isEqualTo(200);
+        JsonNode mine = json(call(HttpMethod.GET, "/api/v1/mushroom-spots/mine", ownerToken, null).body()).get("content").get(0);
+        assertThat(mine.get("coverMediaId").asString()).isEqualTo(ownerPost);
     }
 
     /** Una foto confermata dopo la cancellazione del posto non resta orfana: 404, riga e oggetto cancellati. */

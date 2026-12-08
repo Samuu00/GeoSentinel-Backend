@@ -51,6 +51,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -389,8 +390,21 @@ public class MediaService {
      */
     private MediaFile findVisible(UUID requesterId, UUID mediaId) {
         return mediaRepository.findById(mediaId)
-                .filter(m -> m.isOwnedBy(requesterId) || (m.getStatus() == MediaStatus.READY && isTargetVisible(m.getEntityType(), m.getEntityId())))
+                .filter(m -> m.isOwnedBy(requesterId) || (m.getStatus() == MediaStatus.READY
+                        && isTargetVisible(m.getEntityType(), m.getEntityId()) && !hiddenInDiary(m)))
                 .orElseThrow(() -> new ResourceNotFoundException("MediaFile", mediaId));
+    }
+
+    /**
+     * Un post di un altro utente su un posto dei funghi non condiviso (privato o nascosto): il posto è il diario del
+     * proprietario e il post non si mostra, nemmeno a lui. La riga resta e torna visibile se il posto torna condiviso.
+     * Chi chiama ha già escluso che il file sia dell'utente che chiede.
+     *
+     * @param m file di un altro utente
+     * @return {@code true} se il file va nascosto
+     */
+    private boolean hiddenInDiary(MediaFile m) {
+        return m.getEntityType() == MediaTargetType.MUSHROOM_SPOT && !mushroomSpotService.isShared(m.getEntityId());
     }
 
     /**
@@ -528,8 +542,10 @@ public class MediaService {
         if (!isTargetVisible(entityType, entityId)) {
             throw new ResourceNotFoundException(entityType.name(), entityId);
         }
+        UUID me = currentUserId();
         return mediaRepository.findByEntityTypeAndEntityIdAndStatus(entityType, entityId, MediaStatus.READY)
                 .stream()
+                .filter(m -> m.isOwnedBy(me) || !hiddenInDiary(m))
                 .map(MediaFileView::from)
                 .toList();
     }
@@ -539,15 +555,20 @@ public class MediaService {
      *
      * @param entityType tipo delle entità
      * @param entityIds  id delle entità
+     * @param diaryIds   entità di cui contano solo le foto di {@code diaryOwnerId} (i posti non condivisi)
+     * @param diaryOwnerId proprietario dei diari
      * @return id della copertina per ogni entità che ne ha una
      */
     @Transactional(readOnly = true)
-    public Map<UUID, PhotoLink> coversOf(MediaTargetType entityType, Collection<UUID> entityIds) {
+    public Map<UUID, PhotoLink> coversOf(MediaTargetType entityType, Collection<UUID> entityIds,
+                                         Set<UUID> diaryIds, UUID diaryOwnerId) {
         if (entityIds.isEmpty()) {
             return Map.of();
         }
         Map<UUID, MediaFile> first = new HashMap<>();
         mediaRepository.findByEntityTypeAndEntityIdInAndStatusOrderByCreatedAtAsc(entityType, entityIds, MediaStatus.READY)
+                .stream()
+                .filter(m -> !diaryIds.contains(m.getEntityId()) || m.isOwnedBy(diaryOwnerId))
                 .forEach(m -> first.putIfAbsent(m.getEntityId(), m));
         Map<UUID, PhotoLink> covers = new HashMap<>();
         first.forEach((entityId, m) -> covers.put(entityId, new PhotoLink(m.getId(), downloadUrl(m))));
@@ -558,15 +579,18 @@ public class MediaService {
      * Post di un'entità, cioè le sue foto pronte con l'autore e l'URL firmato. Chi chiama deve aver già controllato
      * che l'utente veda l'entità.
      *
-     * @param entityType tipo dell'entità
-     * @param entityId   entità
-     * @param pageable   pagina e ordinamento
+     * @param entityType  tipo dell'entità
+     * @param entityId    entità
+     * @param onlyOwnerId se non {@code null}, solo i post di questo utente (il diario di un posto non condiviso)
+     * @param pageable    pagina e ordinamento
      * @return i post
      */
     @Transactional(readOnly = true)
-    public Page<PostView> postsOf(MediaTargetType entityType, UUID entityId, Pageable pageable) {
-        return mediaRepository.findByEntityTypeAndEntityIdAndStatus(entityType, entityId, MediaStatus.READY, pageable)
-                .map(m -> new PostView(m.getId(), m.getOwnerId(), m.getCreatedAt(), downloadUrl(m)));
+    public Page<PostView> postsOf(MediaTargetType entityType, UUID entityId, UUID onlyOwnerId, Pageable pageable) {
+        Page<MediaFile> files = onlyOwnerId == null
+                ? mediaRepository.findByEntityTypeAndEntityIdAndStatus(entityType, entityId, MediaStatus.READY, pageable)
+                : mediaRepository.findByEntityTypeAndEntityIdAndOwnerIdAndStatus(entityType, entityId, onlyOwnerId, MediaStatus.READY, pageable);
+        return files.map(m -> new PostView(m.getId(), m.getOwnerId(), m.getCreatedAt(), downloadUrl(m)));
     }
 
     /** URL firmato per scaricare un file pronto (la firma si calcola in locale, senza chiamare lo storage). */

@@ -5,6 +5,11 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
 
 ## [Non rilasciato]
 
+### Modificato
+- Posti dei funghi: un posto privato o nascosto dal gestore è il diario del proprietario e mostra solo i suoi post
+  (`/posts`, copertina, `/media/{id}`, `/media/attached`). I post degli altri non si cancellano: tornano nel feed se il
+  posto torna pubblico. Nessuna modifica allo schema né al contratto OpenAPI.
+
 ### Aggiunto
 - Funghi (M13, migrazione V23 e catalogo ripetibile `R__mushroom_species.sql`, feature `mushroom/`). Rotte:
   - `GET /mushrooms/species` e `/mushrooms/season?date&altitude`: pubbliche, con ETag, catalogo di 11 specie con la

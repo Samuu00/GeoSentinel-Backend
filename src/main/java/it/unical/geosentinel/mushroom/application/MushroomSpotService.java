@@ -26,8 +26,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Logica dei posti. Un posto che l'utente non può vedere risponde 404 come uno inesistente, così non se ne rivela
@@ -212,6 +215,28 @@ public class MushroomSpotService {
     @Transactional(readOnly = true)
     public boolean isVisibleTo(UUID userId, UUID spotId) {
         return userId != null && spotRepository.findById(spotId).filter(s -> s.isVisibleTo(userId)).isPresent();
+    }
+
+    /**
+     * @param userId  utente che chiede
+     * @param spotIds posti
+     * @return quelli tra i posti che esistono e sono visibili all'utente in questo momento
+     */
+    @Transactional(readOnly = true)
+    public Set<UUID> visibleIdsOf(UUID userId, Collection<UUID> spotIds) {
+        return spotRepository.findAllById(spotIds).stream()
+                .filter(s -> s.isVisibleTo(userId))
+                .map(MushroomSpot::getId)
+                .collect(Collectors.toSet());
+    }
+
+    /**
+     * @param spotId posto
+     * @return {@code true} se il posto esiste ed è pubblico e non nascosto: solo allora si mostrano i post degli altri
+     */
+    @Transactional(readOnly = true)
+    public boolean isShared(UUID spotId) {
+        return spotRepository.findById(spotId).filter(MushroomSpot::isShared).isPresent();
     }
 
     /**
