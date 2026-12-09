@@ -1884,6 +1884,109 @@ POST /api/v1/mushrooms/identify   multipart `photo`   operationId identifyMushro
 
 ---
 
+#### M14 — Riconoscimento dei funghi con l'AI (pianificata l'08/12, ADR-0030)
+Un modello riconosce il fungo da una foto, sul telefono e senza rete. **Mai un via libera:** l'app non dice mai
+"commestibile", mostra le tre specie più probabili con la confidenza, i sosia tossici e il rimando all'ispettorato
+micologico dell'ASL; sotto la soglia risponde "non riconosciuto". Script, manifesti e notebook stanno nel repository
+`GeoSentinel-ML` (foto e modelli fuori da git).
+
+- **M14.1 — Classi e dataset** (`GeoSentinel-ML`, scritto da Claude su richiesta l'08/12):
+  - `scripts/build_classes.py` → `manifests/classes.csv`: le 100 specie più osservate nel Sud Italia (iNaturalist,
+    osservazioni verificate in Calabria, Basilicata, Campania e Sicilia), più le 11 del catalogo e le tossiche di
+    `manifests/toxic_candidates.csv`: 114 classi, 113 dopo la pulizia (*Tricholoma stans* tolta, 13 foto; *Clitocybe
+    dealbata* sostituita da *C. rivulosa*, stessa specie per ISPRA). Accetta i sinonimi (es. *Inocybe erubescens* = *Inosperma
+    erubescens* su iNaturalist).
+  - `scripts/download_photos.py` → `data/images/<codice>/` e `manifests/photos.csv` (osservazione, autore,
+    licenza, URL): osservazioni verificate in Europa, licenze CC0 / CC BY / CC BY-NC, una foto per osservazione, al
+    massimo 300 per specie. Si può interrompere e riprendere.
+  - fonti delle 9 specie tossiche trovate (Ministero della Salute, ISPRA QNB 15/2020), duplicati esclusi in
+    `manifests/excluded.csv`, 113 classi e 32.639 foto (F2 del piano di `GeoSentinel-ML`, 08/12).
+- **M14.2 — Addestramento** (notebook `notebooks/train.ipynb` e `quantize.ipynb` su Kaggle, scritti da Claude su
+  richiesta, fatto il 08–09/12):
+  - divisione 70/15/15 per osservatore; transfer learning da ImageNet (MobileNetV3-Large o EfficientNet-B0 di
+    `timm`), 224×224, prima la sola testa e poi tutta la rete; augmentation leggera (ritaglio, ribaltamento, colore);
+  - esportazione in ONNX in **fp16** (8,7 MB): l'int8 perdeva troppa accuratezza e foto delle specie mortali
+    (ADR-0030, F6 del piano di `GeoSentinel-ML`);
+  - `labels.json` con il codice di ogni uscita e la versione del modello.
+- **M14.3 — Valutazione per la tesi:** top-1, top-5, richiamo medio per classe, richiamo delle specie mortali
+  riportato a parte, matrice di confusione sulle coppie pericolose, scelta della soglia di "non riconosciuto" sulla
+  validazione. Fatto il 09/12, modello `2026-12-08.1`: top-1 0,806, top-5 0,947, richiamo medio 0,809; soglia 0,33
+  (risponde all'82% delle foto, giuste l'89,5%); *A. phalloides* 30/40, *A. virosa* 46/51, *Galerina* 35/43, le
+  altre mortali con meno di 10 foto di test. Dettagli in F5 del piano di `GeoSentinel-ML`.
+- **M14.4 — Backend** (scelte del 09/12: tabella `mushroom_models` e schede ridotte). **Fatto il 09/12, scritto da
+  Claude su richiesta:** V25, 103 schede ridotte (6 `DEADLY` e 12 `TOXIC` con la pagina della fonte, 85 non valutate),
+  `MushroomModelService`/`MushroomModelController`, `MushroomModelIT` (4 test con MinIO vero), `MigrationIT` aggiornato,
+  `docs/openapi.json` rigenerato (solo aggiunte), procedura in `docs/operations.md`. Differenze dal piano: la
+  preparazione dell'immagine sta in colonne (`input_width`, `input_height`, `input_resize`, `input_mean real[]`,
+  `input_std real[]`) invece di un `jsonb`, e `sha256` è `varchar(64)` con un CHECK esadecimale (con `char(64)` la
+  validazione di Hibernate fallirebbe); il pericolo esce con un enum a parte, `MushroomDanger`. Provato dal vivo il 09/12
+  sul compose: modello `2026-12-08.1` caricato, registrato (113 classi), attivato e scaricato con lo SHA-256 giusto.
+  Review del 09/12, sera: fonti lette nei PDF (Min. Salute ristampa 2015, ISPRA QNB 15/2020 vol. I) e citate con la
+  pagina stampata; aggiunte *A. pantherina*, *Omphalotus olearius*, *Hypholoma fasciculare*, *Clitocybe nebularis*,
+  *Psilocybe serbica* (genere) e le tossiche se poco cotte (*Armillaria mellea*, *A. rubescens*, *Suillellus luridus*,
+  *Suillus luteus*); *Gyromitra esculenta* passa a `DEADLY` (ISPRA p. 71, "anche mortale"): la lista `DEADLY` del
+  notebook di `GeoSentinel-ML` non la contiene. `DEADLY` solo dove la fonte dice mortale o alto rischio per la vita.
+  `danger` assente su una scheda ridotta vuol dire "non valutata" (descritto in `openapi.json`); test delle
+  attivazioni simultanee aggiunto.
+  - **`V25__mushroom_models.sql`:**
+    - `mushroom_species`: `in_catalogue boolean NOT NULL DEFAULT true` (le righe di oggi restano il catalogo);
+      `common_name_it`, `edibility`, `season_from_month` e `season_to_month` diventano nullable, con
+      `CHECK ((season_from_month IS NULL) = (season_to_month IS NULL))` e
+      `CHECK (NOT in_catalogue OR (common_name_it IS NOT NULL AND edibility IS NOT NULL AND season_from_month IS NOT NULL))`:
+      una specie del catalogo resta completa;
+    - `mushroom_models`: `version varchar(40) PRIMARY KEY`, `object_key varchar(200) NOT NULL`, `sha256 char(64) NOT
+      NULL`, `size_bytes bigint NOT NULL`, `classes varchar(60)[] NOT NULL`, `input_spec jsonb NOT NULL`
+      (`width`, `height`, `resize`, `mean`, `std`), `threshold real NOT NULL CHECK (threshold BETWEEN 0 AND 1)`,
+      `active boolean NOT NULL DEFAULT false`, `created_at`/`created_by` di `AuditableEntity`; indice unico parziale
+      `ON mushroom_models (active) WHERE active` (un solo modello attivo).
+  - **Schede ridotte** in un nuovo `R__mushroom_model_classes.sql` (in `db/migration`, gira in ogni profilo): una riga
+    per ogni classe del modello che non è nel catalogo, con `in_catalogue = false`. Sempre nome scientifico e
+    `source`; `edibility` solo `TOXIC` o `DEADLY` e solo con la fonte (Ministero della Salute, ISPRA QNB 15/2020, come
+    `toxic_candidates.csv` di `GeoSentinel-ML`), altrimenti `NULL` ("non valutata"); `common_name_it` e
+    `lookalike_codes` solo se la fonte li dà. Mai `EDIBLE` in una scheda ridotta.
+  - **Catalogo invariato per l'app di oggi:** `GET /mushrooms/species` e `/season` filtrano `in_catalogue` (stesso
+    contratto, stessi enum). Un posto (`mushroom_spots.species_code`) accetta solo una specie del catalogo:
+    `MushroomSpotService` lo controlla (422), perché la FK da sola accetterebbe anche le schede ridotte.
+  - **Caricamento del modello** (a mano, in `docs/operations.md`): `mc cp` di `mushrooms-<versione>.onnx` e
+    `labels.json` in `mushroom-models/<versione>/` del bucket privato. Nessuna rotta di upload: il modello cambia
+    di rado.
+  - **Rotte** (`mushroom/web/MushroomModelController`, sotto `/api/v1/mushroom-models`):
+    - `POST /` (`registerMushroomModel`, solo `ADMIN`, body `{version}`): legge `labels.json` da MinIO, controlla che
+      `version` coincida, che ogni codice di `classes` esista in `mushroom_species` (422 con i codici mancanti) e
+      che il modello esista (stat, al massimo 50 MB); calcola lo SHA-256 leggendo l'oggetto
+      (`ObjectStorage.readHead` con la dimensione intera: 9 MB una volta sola). Salva la riga non attiva. 409 se la
+      versione esiste già, 503 se MinIO non risponde;
+    - `PUT /{version}/active` (`activateMushroomModel`, solo `ADMIN`): attiva quella versione e disattiva le altre
+      nella stessa transazione (prima l'`UPDATE` che spegne, poi quello che accende: l'indice unico non si viola);
+      serve anche per tornare a una versione precedente;
+    - `GET /current` (`getCurrentMushroomModel`, autenticata, `no-store` perché contiene un URL firmato; 404 se
+      nessun modello è attivo): `version`, `modelUrl` (GET firmato, 15 minuti), `sha256`, `sizeBytes`, `input`,
+      `threshold`, `classes` nell'ordine dell'uscita del modello, ognuna con `code`, `scientificName`,
+      `commonNameIt` (nullable), `danger` (`TOXIC`, `DEADLY` o null: **la commestibilità non si espone mai** da
+      questa rotta), `lookalikeCodes`, `inCatalogue`, `source`.
+  - **Regole:** `ObjectStorage` è la porta già condivisa (come per i media); nessun dato personale, quindi niente in
+    `deleteAccount`; operationId nuovi, `@Schema(requiredMode = REQUIRED)` sui campi mai null, `docs/openapi.json`
+    rigenerato, voce in `CHANGELOG.md`.
+  - **Test:** `MushroomModelIT` con MinIO vero (come `MediaUploadIT`): registrazione e attivazione, 422 per una
+    classe sconosciuta, 409 per una versione doppia, 403 per un non ADMIN, `current` con URL scaricabile e hash
+    giusto, rollback a una versione precedente, un solo modello attivo; il catalogo non mostra le schede ridotte e
+    un posto non le accetta.
+- **M14.5 — App** (M16 del piano mobile). Da `/current`: `danger` assente con `inCatalogue = false` si mostra come
+  "pericolosità non valutata", mai come assenza di pericolo. `MushroomClassifier` con `expect`/`actual` e ONNX Runtime Mobile,
+  fotocamera, schermata dei risultati con gli avvisi; il modello si scarica da `GET /mushroom-models/current` quando
+  cambia la versione, e si usa solo se lo SHA-256 del file torna.
+  **Avviso sulle mortali:** se una specie mortale è tra le prime tre, anche sotto la soglia, l'avviso va in cima: il
+  modello ha scambiato *A. phalloides* per *Russula virescens* e *A. caesarea*.
+
+**Checkpoint:**
+- [x] `classes.csv` (113 classi) e `photos.csv` con autore e licenza di ogni foto (32.639 foto, 08/12)
+- [x] ogni specie tossica con la sua fonte in `toxic_candidates.csv` (Ministero della Salute e ISPRA QNB 15/2020)
+- [x] modello ONNX (fp16) con top-1 e top-5 sul test, richiamo delle mortali riportato a parte (09/12)
+- [ ] `V25` e schede ridotte per tutte le classi fuori dal catalogo, ognuna con la sua fonte
+- [ ] modello registrato e attivato; `GET /mushroom-models/current` con URL firmato e hash giusto (`MushroomModelIT`)
+- [ ] catalogo e posti invariati per l'app di oggi (stesse risposte di `/mushrooms/species`)
+- [ ] l'app riconosce offline e non mostra mai "commestibile" (test dell'interfaccia)
+
 ## 4. Ordine di esecuzione e dipendenze
 
 > Ordine pianificato all'inizio. Quello reale è stato: feature (M1.3, M2, M3, M4, M5.2) prima dell'infrastruttura, poi M0.2 → M1.1 → M0.4 → M0.5 → M6 → verifiche dal vivo di M3/M4 → M5.3. Lezione: con `ddl-auto=validate` l'app non parte finché non esistono tutte le migrazioni, quindi M0.2 + M1.1 vanno fatti presto.

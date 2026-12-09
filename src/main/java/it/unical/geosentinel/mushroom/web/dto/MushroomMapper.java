@@ -2,9 +2,13 @@
 package it.unical.geosentinel.mushroom.web.dto;
 
 import it.unical.geosentinel.mushroom.application.dto.MushroomViews.CreateSpotCommand;
+import it.unical.geosentinel.mushroom.application.dto.MushroomViews.CurrentModelView;
+import it.unical.geosentinel.mushroom.application.dto.MushroomViews.ModelSummaryView;
 import it.unical.geosentinel.mushroom.application.dto.MushroomViews.SpeciesView;
 import it.unical.geosentinel.mushroom.application.dto.MushroomViews.SpotView;
 import it.unical.geosentinel.mushroom.web.dto.MushroomDtos.CreateSpotRequest;
+import it.unical.geosentinel.mushroom.web.dto.MushroomDtos.CurrentModelResponse;
+import it.unical.geosentinel.mushroom.web.dto.MushroomDtos.ModelSummaryResponse;
 import it.unical.geosentinel.mushroom.web.dto.MushroomDtos.SpeciesResponse;
 import it.unical.geosentinel.mushroom.web.dto.MushroomDtos.SpotResponse;
 import it.unical.geosentinel.shared.web.geo.GeometryMapper;
@@ -20,4 +24,6 @@ public interface MushroomMapper {
     SpeciesResponse toResponse(SpeciesView view);
     SpotResponse toResponse(SpotView view, UUID coverMediaId, String coverUrl);
     CreateSpotCommand toCommand(CreateSpotRequest request);
+    ModelSummaryResponse toResponse(ModelSummaryView view);
+    CurrentModelResponse toResponse(CurrentModelView view);
 }

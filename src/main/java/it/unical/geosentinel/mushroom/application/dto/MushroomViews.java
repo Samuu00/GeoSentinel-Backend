@@ -3,6 +3,8 @@
 package it.unical.geosentinel.mushroom.application.dto;
 
 import it.unical.geosentinel.mushroom.domain.Edibility;
+import it.unical.geosentinel.mushroom.domain.MushroomDanger;
+import it.unical.geosentinel.mushroom.domain.MushroomModel;
 import it.unical.geosentinel.mushroom.domain.MushroomSpecies;
 import it.unical.geosentinel.mushroom.domain.MushroomSpot;
 import it.unical.geosentinel.mushroom.domain.SpotVisibility;
@@ -76,4 +78,55 @@ public final class MushroomViews {
             return visibility == SpotVisibility.PUBLIC && !hidden;
         }
     }
+
+    /**
+     * Versione registrata del modello, per l'amministratore.
+     *
+     * @param classCount numero delle classi
+     */
+    public record ModelSummaryView(String version, String sha256, long sizeBytes, int classCount, float threshold,
+                                   boolean active, Instant createdAt) {
+        /**
+         * @param m versione del modello
+         * @return la vista
+         */
+        public static ModelSummaryView from(MushroomModel m) {
+            return new ModelSummaryView(m.getVersion(), m.getSha256(), m.getSizeBytes(), m.getClasses().size(),
+                    m.getThreshold(), m.isActive(), m.getCreatedAt());
+        }
+    }
+
+    /**
+     * Preparazione della foto prima del modello: lato corto a {@code resize}, ritaglio centrale
+     * {@code width × height}, poi {@code (valore / 255 - mean) / std} per canale RGB.
+     */
+    public record ModelInputView(int width, int height, int resize, List<Float> mean, List<Float> std) {}
+
+    /**
+     * Scheda di una classe del modello. Non contiene la commestibilità: solo la pericolosità.
+     *
+     * @param commonNameIt nome comune, {@code null} se la fonte non lo dà
+     * @param danger       {@code TOXIC}, {@code DEADLY} o {@code null} (non tossica o non valutata)
+     * @param inCatalogue  {@code true} se la specie ha la scheda completa del catalogo
+     */
+    public record ModelClassView(String code, String scientificName, String commonNameIt, MushroomDanger danger,
+                                 List<String> lookalikeCodes, boolean inCatalogue, String source) {
+        /**
+         * @param s specie
+         * @return la scheda
+         */
+        public static ModelClassView from(MushroomSpecies s) {
+            return new ModelClassView(s.getCode(), s.getScientificName(), s.getCommonNameIt(),
+                    MushroomDanger.of(s.getEdibility()), s.getLookalikeCodes(), s.isInCatalogue(), s.getSource());
+        }
+    }
+
+    /**
+     * Modello attivo, per l'app.
+     *
+     * @param modelUrl URL firmato e temporaneo da cui scaricare il file ONNX
+     * @param classes  schede delle classi, nell'ordine dell'uscita del modello
+     */
+    public record CurrentModelView(String version, String modelUrl, String sha256, long sizeBytes,
+                                   ModelInputView input, float threshold, List<ModelClassView> classes) {}
 }

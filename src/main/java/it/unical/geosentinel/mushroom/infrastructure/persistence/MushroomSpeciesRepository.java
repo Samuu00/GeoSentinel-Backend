@@ -1,24 +1,21 @@
-// Repository Spring Data JPA del catalogo delle specie di funghi, in sola lettura per l'applicazione.
+// Repository Spring Data JPA delle specie di funghi (catalogo e schede ridotte), in sola lettura per l'applicazione.
 package it.unical.geosentinel.mushroom.infrastructure.persistence;
 
 import it.unical.geosentinel.mushroom.domain.MushroomSpecies;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
-import java.util.Optional;
 
 /**
  * Accesso alla tabella mushroom_species.
  */
 public interface MushroomSpeciesRepository extends JpaRepository<MushroomSpecies, String> {
-    /** @return tutte le specie in ordine di nome scientifico */
-    List<MushroomSpecies> findAllByOrderByScientificNameAsc();
+    /** @return le specie del catalogo (senza le schede ridotte) in ordine di nome scientifico */
+    List<MushroomSpecies> findAllByInCatalogueTrueOrderByScientificNameAsc();
 
     /**
-     * Cerca una specie per nome scientifico senza badare a maiuscole e minuscole (serve al riconoscimento di M14).
-     *
-     * @param scientificName nome scientifico
-     * @return la specie, se esiste
+     * @param code codice della specie
+     * @return {@code true} se la specie è nel catalogo (una scheda ridotta non conta)
      */
-    Optional<MushroomSpecies> findByScientificNameIgnoreCase(String scientificName);
+    boolean existsByCodeAndInCatalogueTrue(String code);
 }

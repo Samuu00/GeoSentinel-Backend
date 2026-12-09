@@ -10,7 +10,6 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * Logica della stagione dei funghi. Il catalogo è piccolo e statico: si filtra in memoria.
@@ -38,7 +37,7 @@ public class MushroomSeasonService {
     @Transactional(readOnly = true)
     public List<SpeciesView> inSeason(LocalDate day, Integer altitudeM) {
         LocalDate date = day != null ? day : LocalDate.now(clock.withZone(ZONE));
-        return speciesRepository.findAllByOrderByScientificNameAsc().stream()
+        return speciesRepository.findAllByInCatalogueTrueOrderByScientificNameAsc().stream()
                 .filter(s -> s.isInSeason(date.getMonth(), altitudeM))
                 .map(SpeciesView::from)
                 .toList();
@@ -47,24 +46,15 @@ public class MushroomSeasonService {
     /** @return tutto il catalogo, in ordine di nome scientifico */
     @Transactional(readOnly = true)
     public List<SpeciesView> catalog() {
-        return speciesRepository.findAllByOrderByScientificNameAsc().stream().map(SpeciesView::from).toList();
-    }
-
-    /**
-     * @param name nome scientifico, senza distinzione tra maiuscole e minuscole
-     * @return la specie, se è nel catalogo (serve al riconoscimento di M14)
-     */
-    @Transactional(readOnly = true)
-    public Optional<SpeciesView> byScientificName(String name) {
-        return speciesRepository.findByScientificNameIgnoreCase(name).map(SpeciesView::from);
+        return speciesRepository.findAllByInCatalogueTrueOrderByScientificNameAsc().stream().map(SpeciesView::from).toList();
     }
 
     /**
      * @param code codice della specie
-     * @return {@code true} se la specie è nel catalogo
+     * @return {@code true} se la specie è nel catalogo; una scheda ridotta del modello non basta per un posto
      */
     @Transactional(readOnly = true)
     public boolean exists(String code) {
-        return speciesRepository.existsById(code);
+        return speciesRepository.existsByCodeAndInCatalogueTrue(code);
     }
 }

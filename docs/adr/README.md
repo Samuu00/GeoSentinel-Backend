@@ -35,3 +35,4 @@ del vecchio (`Sostituito da ADR-XXXX`). Il modello è in [`template.md`](templat
 | [0027](0027-percorso-sui-sentieri.md) | Percorso A→B sui sentieri, in memoria con JTS | 2026-11-21 | Sostituito dalla 0028 |
 | [0028](0028-percorso-con-graphhopper.md) | Percorso A→B con GraphHopper sull'estratto OSM della Calabria | 2026-11-22 | Accettato |
 | [0029](0029-pagamenti-online.md) | Pagamenti online con Stripe Checkout | 2026-11-30 | Accettato |
+| [0030](0030-riconoscimento-dei-funghi.md) | Riconoscimento dei funghi con un modello sul telefono | 2026-12-08 | Proposto |

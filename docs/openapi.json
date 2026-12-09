@@ -51,6 +51,9 @@
     "description" : "Setup, confirmation, disabling and recovery codes of the TOTP second factor",
     "name" : "Two-factor authentication"
   }, {
+    "description" : "On-device mushroom recognition model",
+    "name" : "Mushroom models"
+  }, {
     "description" : "Endpoints for discovering mountain refuges, checking bed availability, and management",
     "name" : "Refuges"
   }, {
@@ -3624,6 +3627,271 @@
         } ],
         "summary" : "Get a temporary presigned GET URL for downloading media",
         "tags" : [ "Media" ]
+      }
+    },
+    "/api/v1/mushroom-models" : {
+      "post" : {
+        "operationId" : "registerMushroomModel",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RegisterModelRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ModelSummaryResponse"
+                }
+              }
+            },
+            "description" : "Created"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Invalid request (validation-error)"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Missing, invalid, expired or revoked access token (unauthorized)"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Role not allowed (forbidden)"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Conflict: concurrent modification, lock timeout or state conflict"
+          },
+          "429" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Rate limit exceeded, see Retry-After (rate-limit-exceeded)"
+          },
+          "500" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Unexpected error (internal-error)"
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        } ],
+        "summary" : "Register a model version already uploaded to storage (ADMIN), not active",
+        "tags" : [ "Mushroom models" ]
+      }
+    },
+    "/api/v1/mushroom-models/current" : {
+      "get" : {
+        "operationId" : "getCurrentMushroomModel",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CurrentModelResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Invalid request (validation-error)"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Missing, invalid, expired or revoked access token (unauthorized)"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Role not allowed (forbidden)"
+          },
+          "429" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Rate limit exceeded, see Retry-After (rate-limit-exceeded)"
+          },
+          "500" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Unexpected error (internal-error)"
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        } ],
+        "summary" : "Get the active model: signed download URL, SHA-256, input preparation, threshold and classes",
+        "tags" : [ "Mushroom models" ]
+      }
+    },
+    "/api/v1/mushroom-models/{version}/active" : {
+      "put" : {
+        "operationId" : "activateMushroomModel",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "version",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "pattern" : "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ModelSummaryResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Invalid request (validation-error)"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Missing, invalid, expired or revoked access token (unauthorized)"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Role not allowed (forbidden)"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Resource not found or not visible to the caller (not-found)"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Conflict: concurrent modification, lock timeout or state conflict"
+          },
+          "429" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Rate limit exceeded, see Retry-After (rate-limit-exceeded)"
+          },
+          "500" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Unexpected error (internal-error)"
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        } ],
+        "summary" : "Make a model version the active one, also to roll back (ADMIN)",
+        "tags" : [ "Mushroom models" ]
       }
     },
     "/api/v1/mushroom-spots" : {
@@ -9620,6 +9888,38 @@
         },
         "required" : [ "difficulty", "name", "path" ]
       },
+      "CurrentModelResponse" : {
+        "type" : "object",
+        "properties" : {
+          "classes" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ModelClassResponse"
+            }
+          },
+          "input" : {
+            "$ref" : "#/components/schemas/ModelInputResponse"
+          },
+          "modelUrl" : {
+            "type" : "string"
+          },
+          "sha256" : {
+            "type" : "string"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "threshold" : {
+            "type" : "number",
+            "format" : "float"
+          },
+          "version" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "classes", "input", "modelUrl", "sha256", "sizeBytes", "threshold", "version" ]
+      },
       "DispatchTeamRequest" : {
         "type" : "object",
         "properties" : {
@@ -9887,6 +10187,102 @@
           }
         },
         "required" : [ "otpauthUri", "secret" ]
+      },
+      "ModelClassResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "commonNameIt" : {
+            "type" : "string"
+          },
+          "danger" : {
+            "type" : "string",
+            "description" : "TOXIC or DEADLY according to the cited source (TOXIC also when toxic only if undercooked: the condition is in source). Absent means NOT ASSESSED when inCatalogue is false, and no danger reported by the source when inCatalogue is true. Never a sign of edibility.",
+            "enum" : [ "TOXIC", "DEADLY" ]
+          },
+          "inCatalogue" : {
+            "type" : "boolean",
+            "description" : "True if the species has the full card in /mushrooms/species; false for a reduced card, whose danger may be not assessed"
+          },
+          "lookalikeCodes" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "scientificName" : {
+            "type" : "string"
+          },
+          "source" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "code", "inCatalogue", "lookalikeCodes", "scientificName", "source" ]
+      },
+      "ModelInputResponse" : {
+        "type" : "object",
+        "properties" : {
+          "height" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "mean" : {
+            "type" : "array",
+            "items" : {
+              "type" : "number",
+              "format" : "float"
+            }
+          },
+          "resize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "std" : {
+            "type" : "array",
+            "items" : {
+              "type" : "number",
+              "format" : "float"
+            }
+          },
+          "width" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "height", "mean", "resize", "std", "width" ]
+      },
+      "ModelSummaryResponse" : {
+        "type" : "object",
+        "properties" : {
+          "active" : {
+            "type" : "boolean"
+          },
+          "classCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "sha256" : {
+            "type" : "string"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "threshold" : {
+            "type" : "number",
+            "format" : "float"
+          },
+          "version" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "active", "classCount", "createdAt", "sha256", "sizeBytes", "threshold", "version" ]
       },
       "PageMetadata" : {
         "type" : "object",
@@ -10244,6 +10640,16 @@
           }
         },
         "required" : [ "platform", "token" ]
+      },
+      "RegisterModelRequest" : {
+        "type" : "object",
+        "properties" : {
+          "version" : {
+            "type" : "string",
+            "pattern" : "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$"
+          }
+        },
+        "required" : [ "version" ]
       },
       "RegisterRequest" : {
         "type" : "object",

@@ -86,6 +86,32 @@ Quando qualcosa non torna conviene guardare queste chiavi su Redis:
 | `rl:login:<sha256(email)>` | Tentativi di login per account | gestito dallo script |
 | `gs:cache:trails::<id>`, `gs:cache:maintenance-by-trail::<id>` | Cache dei DTO | 10 min (sentieri), 5 min (ticket) |
 
+## Modello di riconoscimento dei funghi (M14.4)
+
+Il modello lo addestra `../GeoSentinel-ML` (file in `models/`, fuori da git); il backend non lo esegue, lo
+distribuisce all'app. Una versione nuova si pubblica in tre passi.
+
+1. **Caricamento su MinIO** (con il container `minio-init`, che ha già le credenziali del `.env`; da Git Bash,
+   provato il 09/12: `MSYS_NO_PATHCONV=1` e `pwd -W` evitano che i path diventino `C:/Program Files/Git/...`):
+   ```bash
+   V=2026-12-08.1
+   MSYS_NO_PATHCONV=1 docker compose run --rm -v "$(pwd -W)/../GeoSentinel-ML/models:/models:ro" \
+     --entrypoint /bin/sh minio-init -c "
+     mc alias set local http://minio:9000 \"\$MINIO_ROOT_USER\" \"\$MINIO_ROOT_PASSWORD\" &&
+     mc cp /models/mushrooms-$V.onnx /models/labels.json local/\$MINIO_BUCKET/mushroom-models/$V/"
+   ```
+   Il nome del file deve essere `mushrooms-<versione>.onnx` e `labels.json` deve avere la stessa `version`.
+2. **Registrazione** (token di un ADMIN): `POST /api/v1/mushroom-models` con `{"version":"<versione>"}`. Il
+   backend controlla `labels.json` (ogni classe deve avere una riga in `mushroom_species`: catalogo o scheda ridotta
+   in `R__mushroom_model_classes.sql`), calcola lo SHA-256 e salva la versione non attiva. 422 con i codici mancanti,
+   409 se la versione esiste già.
+3. **Attivazione**: `PUT /api/v1/mushroom-models/<versione>/active`. L'app la scarica alla prossima
+   `GET /api/v1/mushroom-models/current`. Per tornare indietro si riattiva la versione precedente.
+
+Una classe nuova senza riga in `mushroom_species` blocca la registrazione: va aggiunta prima a
+`R__mushroom_model_classes.sql`, con nome scientifico e fonte (pericolosità solo con una fonte, mai `EDIBLE`).
+I file su MinIO non si cancellano mai: una versione registrata resta scaricabile per il rollback.
+
 ## Lavori programmati
 
 | Job | Frequenza | Effetto | Se fallisce |

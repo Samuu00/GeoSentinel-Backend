@@ -1,5 +1,6 @@
-// Entità JPA di una specie del catalogo dei funghi (tabella mushroom_species). Il catalogo è statico: le righe le
-// scrive la migrazione ripetibile R__mushroom_species.sql e l'applicazione le legge soltanto.
+// Entità JPA di una specie dei funghi (tabella mushroom_species): una specie del catalogo o la scheda ridotta di una
+// classe del modello di riconoscimento (M14.4). Le righe le scrivono le migrazioni ripetibili R__mushroom_species.sql e
+// R__mushroom_model_classes.sql; l'applicazione le legge soltanto.
 package it.unical.geosentinel.mushroom.domain;
 
 import jakarta.persistence.Column;
@@ -16,8 +17,11 @@ import java.time.Month;
 import java.util.List;
 
 /**
- * Specie di funghi con la stagione, la fascia di quota, l'habitat e la fonte dei dati. {@code @Immutable}:
- * Hibernate non la aggiorna mai, quindi nessun service può cambiare il catalogo per errore.
+ * Specie di funghi con la stagione, la fascia di quota, l'habitat e la fonte dei dati. Una specie del catalogo
+ * ({@link #isInCatalogue()}) ha tutti i campi; una scheda ridotta ha solo nome scientifico, pericolosità (o
+ * {@code null}, non valutata) e fonte: nome comune, commestibilità e stagione possono essere {@code null}, e
+ * {@link #isInSeason} vale solo per il catalogo. {@code @Immutable}: Hibernate non la aggiorna mai, quindi nessun
+ * service può cambiare le specie per errore.
  */
 @Entity
 @Immutable
@@ -31,19 +35,19 @@ public class MushroomSpecies {
     @Column(name = "scientific_name", nullable = false, length = 120)
     private String scientificName;
 
-    @Column(name = "common_name_it", nullable = false, length = 120)
+    @Column(name = "common_name_it", length = 120)
     private String commonNameIt;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "edibility", nullable = false, length = 20)
+    @Column(name = "edibility", length = 20)
     private Edibility edibility;
 
     /** Primo mese della stagione, da 1 a 12. */
-    @Column(name = "season_from_month", nullable = false)
+    @Column(name = "season_from_month")
     private Short seasonFromMonth;
 
     /** Ultimo mese della stagione, compreso; minore del primo se la stagione è a cavallo d'anno. */
-    @Column(name = "season_to_month", nullable = false)
+    @Column(name = "season_to_month")
     private Short seasonToMonth;
 
     /** Quota minima in metri; {@code null} se la fonte non la indica. */
@@ -66,6 +70,10 @@ public class MushroomSpecies {
     @Column(name = "source", nullable = false, length = 300)
     private String source;
 
+    /** {@code false} per una scheda ridotta, che non compare nel catalogo. */
+    @Column(name = "in_catalogue", nullable = false)
+    private boolean inCatalogue;
+
     /** Costruttore richiesto da JPA. */
     protected MushroomSpecies() {}
 
@@ -86,6 +94,7 @@ public class MushroomSpecies {
         this.habitat = habitat;
         this.lookalikeCodes = lookalikeCodes.toArray(String[]::new);
         this.source = source;
+        this.inCatalogue = true;
     }
 
     /**
@@ -119,4 +128,5 @@ public class MushroomSpecies {
     public String getHabitat() { return habitat; }
     public List<String> getLookalikeCodes() { return List.of(lookalikeCodes); }
     public String getSource() { return source; }
+    public boolean isInCatalogue() { return inCatalogue; }
 }

@@ -17,21 +17,29 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MigrationIT extends AbstractIntegrationTest {
 
     /**
-     * Legge lo storico di Flyway e si aspetta tutte e sole le migrazioni versionate, da 1 a 24, nell'ordine
-     * di installazione, e il solo catalogo dei funghi tra le ripetibili. I dati di esempio non devono comparire.
+     * Legge lo storico di Flyway e si aspetta tutte e sole le migrazioni versionate, da 1 a 25, nell'ordine
+     * di installazione, e tra le ripetibili solo le schede ridotte e il catalogo dei funghi. I dati di esempio non devono comparire.
      */
     @Test
     void allVersionedMigrationsAreAppliedAndTheSeedIsNot() {
         List<String> versions = jdbcTemplate.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank", String.class);
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25");
 
         // Le migrazioni ripetibili con i dati di esempio (cartella db/seed) sono attive solo nel profilo
-        // "local": nel profilo di test c'è solo il catalogo dei funghi (db/migration), che serve in ogni profilo.
+        // "local": nel profilo di test ci sono solo le specie dei funghi (db/migration), che serve in ogni profilo.
         List<String> repeatables = jdbcTemplate.queryForList(
                 "SELECT script FROM flyway_schema_history WHERE success AND version IS NULL ORDER BY installed_rank", String.class);
-        assertThat(repeatables).containsExactly("R__mushroom_species.sql");
-        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM mushroom_species WHERE source <> ''", Integer.class)).isEqualTo(11);
+        assertThat(repeatables).containsExactly("R__mushroom_model_classes.sql", "R__mushroom_species.sql");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM mushroom_species WHERE in_catalogue AND source <> ''", Integer.class)).isEqualTo(11);
+        // 113 classi del modello 2026-12-08.1, 10 già nel catalogo; mai EDIBLE in una scheda ridotta
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM mushroom_species WHERE NOT in_catalogue AND source <> ''", Integer.class)).isEqualTo(103);
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT code FROM mushroom_species WHERE edibility = 'DEADLY' ORDER BY code", String.class))
+                .containsExactly("amanita-phalloides", "amanita-verna", "amanita-virosa", "cortinarius-orellanus",
+                        "galerina-marginata", "gyromitra-esculenta", "lepiota-brunneoincarnata");
     }
 
     /**

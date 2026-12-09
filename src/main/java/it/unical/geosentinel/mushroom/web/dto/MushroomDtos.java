@@ -1,8 +1,11 @@
-// DTO dell'API REST dei funghi: specie del catalogo, richieste e risposte dei posti segnalati.
+// DTO dell'API REST dei funghi: specie del catalogo, richieste e risposte dei posti segnalati, modello di
+// riconoscimento (M14.4).
 package it.unical.geosentinel.mushroom.web.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import it.unical.geosentinel.mushroom.application.MushroomModelService;
 import it.unical.geosentinel.mushroom.domain.Edibility;
+import it.unical.geosentinel.mushroom.domain.MushroomDanger;
 import it.unical.geosentinel.mushroom.domain.MushroomSpot;
 import it.unical.geosentinel.mushroom.domain.SpotVisibility;
 import it.unical.geosentinel.shared.web.geo.GeoPointDto;
@@ -105,5 +108,83 @@ public final class MushroomDtos {
             @Schema(requiredMode = REQUIRED) boolean mine,
             @Schema(requiredMode = REQUIRED) boolean canDelete,
             @Schema(requiredMode = REQUIRED) Instant createdAt
+    ) {}
+
+    /**
+     * Corpo della registrazione di un modello già caricato su MinIO.
+     *
+     * @param version versione, uguale a quella di labels.json (ad esempio {@code 2026-12-08.1})
+     */
+    public record RegisterModelRequest(
+            @NotNull(message = "Version is required")
+            @Pattern(regexp = MushroomModelService.VERSION_REGEX, message = "Version must be 1-40 letters, digits, '.', '-' or '_'")
+            String version
+    ) {}
+
+    /**
+     * Versione registrata del modello.
+     *
+     * @param classCount numero delle classi
+     */
+    public record ModelSummaryResponse(
+            @Schema(requiredMode = REQUIRED) String version,
+            @Schema(requiredMode = REQUIRED) String sha256,
+            @Schema(requiredMode = REQUIRED) long sizeBytes,
+            @Schema(requiredMode = REQUIRED) int classCount,
+            @Schema(requiredMode = REQUIRED) float threshold,
+            @Schema(requiredMode = REQUIRED) boolean active,
+            @Schema(requiredMode = REQUIRED) Instant createdAt
+    ) {}
+
+    /**
+     * Preparazione della foto: lato corto a {@code resize}, ritaglio centrale {@code width × height}, poi
+     * {@code (valore / 255 - mean) / std} per canale RGB.
+     */
+    public record ModelInputResponse(
+            @Schema(requiredMode = REQUIRED) int width,
+            @Schema(requiredMode = REQUIRED) int height,
+            @Schema(requiredMode = REQUIRED) int resize,
+            @Schema(requiredMode = REQUIRED) List<Float> mean,
+            @Schema(requiredMode = REQUIRED) List<Float> std
+    ) {}
+
+    /**
+     * Scheda di una classe del modello. Non c'è la commestibilità, mai: il riconoscimento non è un via libera.
+     *
+     * @param commonNameIt nome comune, assente se la fonte non lo dà
+     * @param danger       {@code TOXIC} o {@code DEADLY}; assente vuol dire "non valutata" se {@code inCatalogue} è
+     *                     {@code false}, "nessun pericolo indicato dalla fonte" se è {@code true}
+     * @param inCatalogue  {@code true} se la specie ha la scheda completa in {@code /mushrooms/species}
+     */
+    public record ModelClassResponse(
+            @Schema(requiredMode = REQUIRED) String code,
+            @Schema(requiredMode = REQUIRED) String scientificName,
+            String commonNameIt,
+            @Schema(description = "TOXIC or DEADLY according to the cited source (TOXIC also when toxic only if undercooked: "
+                    + "the condition is in source). Absent means NOT ASSESSED when inCatalogue is false, and no danger "
+                    + "reported by the source when inCatalogue is true. Never a sign of edibility.")
+            MushroomDanger danger,
+            @Schema(requiredMode = REQUIRED) List<String> lookalikeCodes,
+            @Schema(requiredMode = REQUIRED, description = "True if the species has the full card in /mushrooms/species; "
+                    + "false for a reduced card, whose danger may be not assessed")
+            boolean inCatalogue,
+            @Schema(requiredMode = REQUIRED) String source
+    ) {}
+
+    /**
+     * Modello attivo. L'app lo scarica quando cambia {@code version} e lo usa solo se lo SHA-256 del file torna.
+     *
+     * @param modelUrl  URL firmato del file ONNX, valido 15 minuti
+     * @param threshold probabilità minima della prima classe sotto cui la risposta è "non riconosciuto"
+     * @param classes   schede delle classi, nell'ordine dell'uscita del modello
+     */
+    public record CurrentModelResponse(
+            @Schema(requiredMode = REQUIRED) String version,
+            @Schema(requiredMode = REQUIRED) String modelUrl,
+            @Schema(requiredMode = REQUIRED) String sha256,
+            @Schema(requiredMode = REQUIRED) long sizeBytes,
+            @Schema(requiredMode = REQUIRED) ModelInputResponse input,
+            @Schema(requiredMode = REQUIRED) float threshold,
+            @Schema(requiredMode = REQUIRED) List<ModelClassResponse> classes
     ) {}
 }

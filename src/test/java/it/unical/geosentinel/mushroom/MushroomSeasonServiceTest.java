@@ -35,7 +35,7 @@ class MushroomSeasonServiceTest {
     @BeforeEach
     void setUp() {
         repository = mock(MushroomSpeciesRepository.class);
-        when(repository.findAllByOrderByScientificNameAsc()).thenReturn(List.of(winter, summer, july));
+        when(repository.findAllByInCatalogueTrueOrderByScientificNameAsc()).thenReturn(List.of(winter, summer, july));
     }
 
     @Test

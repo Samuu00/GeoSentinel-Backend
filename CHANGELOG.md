@@ -11,6 +11,14 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
   posto torna pubblico. Nessuna modifica allo schema né al contratto OpenAPI.
 
 ### Aggiunto
+- Modello di riconoscimento dei funghi (M14.4, ADR-0030, migrazioni V25 e `R__mushroom_model_classes.sql`). Rotte
+  sotto `/mushroom-models`: `registerMushroomModel` e `activateMushroomModel` (solo ADMIN; il file si carica a mano su
+  MinIO, `docs/operations.md`), `getCurrentMushroomModel` (autenticata, `no-store`): URL firmato del file ONNX per 15
+  minuti, SHA-256, preparazione della foto, soglia e una scheda per ogni classe con la pericolosità (`TOXIC`,
+  `DEADLY` o assente), mai la commestibilità (`danger` assente su una scheda ridotta = non valutata). Le 103 classi fuori dal catalogo
+  hanno una scheda ridotta in `mushroom_species` (`in_catalogue = false`), 18 con la pericolosità e la pagina della
+  fonte (6 `DEADLY`, 12 `TOXIC`, anche se tossiche solo poco cotte): non compaiono in `/mushrooms/species` né `/season` e un posto non le
+  accetta (422). Contratto OpenAPI solo esteso.
 - Funghi (M13, migrazione V23 e catalogo ripetibile `R__mushroom_species.sql`, feature `mushroom/`). Rotte:
   - `GET /mushrooms/species` e `/mushrooms/season?date&altitude`: pubbliche, con ETag, catalogo di 11 specie con la
     fonte su ogni riga (ISPRA, L.R. Calabria 30/2001, Ministero della Salute);

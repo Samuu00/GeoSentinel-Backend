@@ -69,4 +69,6 @@ ON CONFLICT (code) DO UPDATE SET
     altitude_max_m    = EXCLUDED.altitude_max_m,
     habitat           = EXCLUDED.habitat,
     lookalike_codes   = EXCLUDED.lookalike_codes,
-    source            = EXCLUDED.source;
+    source            = EXCLUDED.source,
+    -- una scheda ridotta (R__mushroom_model_classes.sql) promossa nel catalogo
+    in_catalogue      = true;
