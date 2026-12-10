@@ -11002,6 +11002,13 @@
       "SpotPostResponse" : {
         "type" : "object",
         "properties" : {
+          "authorAvatarMediaId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "authorAvatarUrl" : {
+            "type" : "string"
+          },
           "authorName" : {
             "type" : "string"
           },

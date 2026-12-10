@@ -105,6 +105,9 @@ public final class MushroomDtos {
             // URL firmato, valido pochi minuti: scaduto, se ne chiede uno con GET /media/{id}/download-url
             @Schema(requiredMode = REQUIRED) String imageUrl,
             @Schema(requiredMode = REQUIRED) String authorName,
+            // Foto profilo dell'autore, null se non ne ha una: l'id per la cache dell'app, l'URL firmato vale pochi minuti
+            UUID authorAvatarMediaId,
+            String authorAvatarUrl,
             @Schema(requiredMode = REQUIRED) boolean mine,
             @Schema(requiredMode = REQUIRED) boolean canDelete,
             @Schema(requiredMode = REQUIRED) Instant createdAt

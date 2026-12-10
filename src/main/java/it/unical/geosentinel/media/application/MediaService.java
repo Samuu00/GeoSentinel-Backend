@@ -593,6 +593,27 @@ public class MediaService {
         return files.map(m -> new PostView(m.getId(), m.getOwnerId(), m.getCreatedAt(), downloadUrl(m)));
     }
 
+    /**
+     * Foto profilo degli autori di contenuti che chi chiede sta già vedendo (per esempio i post di un posto pubblico).
+     * Fuori da questi casi la foto profilo resta visibile solo al proprietario: niente rotta per id.
+     *
+     * @param userIds autori
+     * @return la foto profilo corrente di ogni autore che ne ha una
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, PhotoLink> avatarsOf(Collection<UUID> userIds) {
+        if (userIds.isEmpty()) {
+            return Map.of();
+        }
+        // In ordine di creazione: se per un istante ce ne fossero due, vince la più recente.
+        Map<UUID, MediaFile> latest = new HashMap<>();
+        mediaRepository.findByEntityTypeAndEntityIdInAndStatusOrderByCreatedAtAsc(MediaTargetType.USER, userIds, MediaStatus.READY)
+                .forEach(m -> latest.put(m.getEntityId(), m));
+        Map<UUID, PhotoLink> avatars = new HashMap<>();
+        latest.forEach((userId, m) -> avatars.put(userId, new PhotoLink(m.getId(), downloadUrl(m))));
+        return avatars;
+    }
+
     /** URL firmato per scaricare un file pronto (la firma si calcola in locale, senza chiamare lo storage). */
     private String downloadUrl(MediaFile file) {
         return objectStorage.generatePresignedDownloadUrl(file.getObjectKey(), file.getContentType(), DOWNLOAD_EXPIRATION);

@@ -184,9 +184,16 @@ public class MushroomSpotController {
             page = mediaService.postsOf(MediaTargetType.MUSHROOM_SPOT, id, now.shared() ? null : me, pageable);
         }
         boolean moderator = now.mine() || currentUser.isAdmin();
-        Map<UUID, String> names = userQueryService.displayNamesOf(page.getContent().stream().map(PostView::ownerId).collect(Collectors.toSet()));
-        return new PagedModel<>(page.map(p -> new SpotPostResponse(p.mediaId(), p.url(), names.getOrDefault(p.ownerId(), "Unknown user"),
-                p.ownerId().equals(me), p.ownerId().equals(me) || moderator, p.createdAt())));
+        Set<UUID> authors = page.getContent().stream().map(PostView::ownerId).collect(Collectors.toSet());
+        Map<UUID, String> names = userQueryService.displayNamesOf(authors);
+        // Chi vede il post vede anche la foto profilo del suo autore, come già il nome.
+        Map<UUID, PhotoLink> avatars = mediaService.avatarsOf(authors);
+        return new PagedModel<>(page.map(p -> {
+            PhotoLink avatar = avatars.get(p.ownerId());
+            return new SpotPostResponse(p.mediaId(), p.url(), names.getOrDefault(p.ownerId(), "Unknown user"),
+                    avatar == null ? null : avatar.mediaId(), avatar == null ? null : avatar.url(),
+                    p.ownerId().equals(me), p.ownerId().equals(me) || moderator, p.createdAt());
+        }));
     }
 
     /**

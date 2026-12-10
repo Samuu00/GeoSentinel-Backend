@@ -395,6 +395,28 @@ class MediaUploadIT extends AbstractIntegrationTest {
         assertThat(call(HttpMethod.DELETE, "/api/v1/media/" + otherPost, ownerToken, null).status()).isEqualTo(204);
     }
 
+    /** Nel feed di un posto pubblico ogni post porta la foto profilo del suo autore; chi non ne ha una riceve null. */
+    @Test
+    void publicSpotPostsCarryTheAuthorAvatar() {
+        var owner = createUser(Role.HIKER);
+        String ownerToken = tokenFor(owner);
+        String otherToken = obtainToken(Role.HIKER);
+        JsonNode avatar = uploadAvatar(ownerToken, owner.getId());
+        UUID spot = createSpot(ownerToken, "PUBLIC");
+        uploadPhoto(ownerToken, "MUSHROOM_SPOT", spot);
+        uploadPhoto(otherToken, "MUSHROOM_SPOT", spot);
+
+        JsonNode feed = json(call(HttpMethod.GET, "/api/v1/mushroom-spots/" + spot + "/posts", otherToken, null).body()).get("content");
+        assertThat(feed.size()).isEqualTo(2);
+        JsonNode otherPost = feed.get(0);
+        JsonNode ownerPost = feed.get(1);
+        assertThat(ownerPost.get("authorAvatarMediaId").asString()).isEqualTo(mediaId(avatar));
+        assertThat(download(ownerPost.get("authorAvatarUrl").asString())).isEqualTo(200);
+        assertThat(otherPost.get("authorAvatarUrl") == null || otherPost.get("authorAvatarUrl").isNull()).isTrue();
+        // La foto profilo resta non raggiungibile per id: si vede solo accanto ai post.
+        assertThat(call(HttpMethod.GET, "/api/v1/media/" + mediaId(avatar) + "/download-url", otherToken, null).status()).isEqualTo(404);
+    }
+
     /** Copertina di un posto tornato privato: viene dalle foto del proprietario anche se la prima è di un altro. */
     @Test
     void diaryCoverComesFromTheOwnerPhotosOnly() {
