@@ -19,6 +19,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  weather-worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: weather-worker
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: weather-worker/go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test ./...
+        
   # Compilazione e test con il Maven wrapper e JDK 21; la cache di Maven accelera le esecuzioni successive.
   verify:
     runs-on: ubuntu-latest

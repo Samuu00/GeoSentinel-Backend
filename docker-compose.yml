@@ -6,6 +6,20 @@
 # una chiave manca la sintassi ${NOME:?messaggio} ferma il compose con un errore chiaro.
 
 services:
+  # Worker meteo
+  weather-worker:
+    build: ./weather-worker
+    container_name: geosentinel-weather-worker
+    profiles: [ "weather" ]
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: ${WEATHER_BACKEND_URL:-http://host.docker.internal:8080}
+      WEATHER_SERVICE_TOKEN: ${WEATHER_SERVICE_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - geosentinel-net
+
   # PostgreSQL con l'estensione PostGIS, il database principale del backend.
   postgres:
     image: postgis/postgis:16-3.4-alpine

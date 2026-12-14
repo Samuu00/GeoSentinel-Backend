@@ -11,6 +11,9 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
   posto torna pubblico. Nessuna modifica allo schema né al contratto OpenAPI.
 
 ### Aggiunto
+- Post dei posti dei funghi: `authorAvatarMediaId` e `authorAvatarUrl` in `SpotPostResponse` (foto profilo
+  dell'autore, URL firmato; null se non ne ha una). Campi nullable nuovi, compatibili con i client esistenti; la foto
+  profilo per id resta visibile solo al proprietario.
 - Modello di riconoscimento dei funghi (M14.4, ADR-0030, migrazioni V25 e `R__mushroom_model_classes.sql`). Rotte
   sotto `/mushroom-models`: `registerMushroomModel` e `activateMushroomModel` (solo ADMIN; il file si carica a mano su
   MinIO, `docs/operations.md`), `getCurrentMushroomModel` (autenticata, `no-store`): URL firmato del file ONNX per 15

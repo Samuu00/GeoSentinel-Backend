@@ -3,6 +3,11 @@
 
 version: 2
 updates:
+  - package-ecosystem: docker
+    directory: /weather-worker
+    schedule:
+      interval: weekly
+
   # Dipendenze Maven del pom.xml. Gli aggiornamenti minor e patch arrivano raggruppati in un'unica PR; le
   # major arrivano separate, perché possono rompere la compatibilità e vanno lette con attenzione.
   - package-ecosystem: maven

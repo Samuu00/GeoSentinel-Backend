@@ -1982,10 +1982,45 @@ micologico dell'ASL; sotto la soglia risponde "non riconosciuto". Script, manife
 - [x] `classes.csv` (113 classi) e `photos.csv` con autore e licenza di ogni foto (32.639 foto, 08/12)
 - [x] ogni specie tossica con la sua fonte in `toxic_candidates.csv` (Ministero della Salute e ISPRA QNB 15/2020)
 - [x] modello ONNX (fp16) con top-1 e top-5 sul test, richiamo delle mortali riportato a parte (09/12)
-- [ ] `V25` e schede ridotte per tutte le classi fuori dal catalogo, ognuna con la sua fonte
-- [ ] modello registrato e attivato; `GET /mushroom-models/current` con URL firmato e hash giusto (`MushroomModelIT`)
-- [ ] catalogo e posti invariati per l'app di oggi (stesse risposte di `/mushrooms/species`)
-- [ ] l'app riconosce offline e non mostra mai "commestibile" (test dell'interfaccia)
+- [x] `V25` e schede ridotte per tutte le classi fuori dal catalogo, ognuna con la sua fonte (09/12)
+- [x] modello registrato e attivato; `GET /mushroom-models/current` con URL firmato e hash giusto (`MushroomModelIT`, 09/12)
+- [x] catalogo e posti invariati per l'app di oggi (stesse risposte di `/mushrooms/species`)
+- [x] l'app riconosce offline (provato il 10/12 sull'emulatore con backend e rete spenti, dopo la correzione: prima
+  restava su "Preparo il riconoscimento" finché il server non rispondeva) e non mostra mai "commestibile"
+  (`MushroomRecognitionTest`, M16 dell'app). Resta la prova sull'iPhone (checkpoint "Dopo M16" del piano mobile).
+
+#### Dopo M14 (10/12): foto profilo dell'autore nei post (scritta da Claude su richiesta)
+L'app mostrava solo l'iniziale di chi pubblica in un posto pubblico. `SpotPostResponse` ha `authorAvatarMediaId` e
+`authorAvatarUrl` (null se l'autore non ha una foto profilo), dati da `MediaService.avatarsOf` per gli autori della
+pagina: chi vede il post vede la foto profilo, come già il nome. Per id la foto profilo resta visibile solo al
+proprietario (404). Nessuna migrazione; `docs/openapi.json` rigenerato.
+- [x] `MediaUploadIT.publicSpotPostsCarryTheAuthorAvatar` (URL scaricabile, null senza foto, 404 per id); 21 test verdi
+- [x] app: foto nel post sull'emulatore
+
+#### M15 — Meteo della zona e rischio sui sentieri (approvata il 14/12)
+Disegno (flusso, soglie, limiti di Open-Meteo): [`superpowers/specs/2026-12-14-weather-worker-design.md`](superpowers/specs/2026-12-14-weather-worker-design.md).
+Il codice lo scrivi tu. Ordine dei passi:
+
+- **M15.1 — Dati.** `V26__weather.sql` (`weather_cells`, `trail_weather_risks`); `weather/domain`: `WeatherCell`
+  (`hours` come `jsonb`, `@JdbcTypeCode(SqlTypes.JSON)`), `TrailWeatherRisk`, `WeatherRisk {LOW, MEDIUM, HIGH}`,
+  `RiskReason {THUNDERSTORM, WIND, SNOW, FROST}`; repository in `infrastructure/persistence`.
+  - Fatto quando: `MigrationIT` verde con V26 e `validate` passa.
+- **M15.2 — Rotte interne.** `TrailService.samplePoints()` → `List<TrailSamplePoints(UUID trailId, List<GeoPointDto> points)>`
+  (`ST_LineInterpolatePoint` a 0, 0,5 e 1); `WeatherService.saveSnapshot(command)`; `InternalWeatherController`
+  (`@Hidden`); `SecurityFilterChain` per `/api/v1/internal/**` con `X-Service-Token`
+  (`geosentinel.weather.service-token=${WEATHER_SERVICE_TOKEN:}`); chiave in `.env.example`.
+  - Fatto quando: IT con token mancante, errato, non configurato (404) e snapshot ripetuto senza doppioni.
+- **M15.3 — Rotte dell'app.** `getLocalWeather(lat, lon)` e `getTrailWeatherRisk(trailId)`, `permitAll`, `no-store`,
+  404 oltre 50 km o con dati più vecchi di 6 ore (`Clock`, non `Instant.now()`).
+  - Fatto quando: IT verdi e `docs/openapi.json` rigenerato senza le rotte interne.
+- **M15.4 — Worker** (`weather-worker/`): `go.mod`, `main.go` (ciclo), `backend.go`, `openmeteo.go`,
+  `risk.go` (`func Assess(hours []Hour) Assessment`, funzione pura) con `risk_test.go`; `Dockerfile`, servizio nel
+  compose, `go test ./...` in CI, `gomod` in Dependabot. Conviene partire da `risk.go`: si prova senza rete.
+  - Fatto quando: con backend e worker accesi le due tabelle si riempiono; misurato il numero di celle.
+- **M15.5 — App** (M17 del piano mobile): mini chip accanto a `DaylightChip` (`core/ui/Sky.kt`), rischio nel dettaglio
+  del sentiero, attribuzione a Open-Meteo.
+  - Fatto quando: provato sull'emulatore; senza dati il chip non compare.
+- **M15.6 — Chiusura:** fonte per le soglie, ADR-0031, `CHANGELOG.md`, `docs/operations.md`.
 
 ## 4. Ordine di esecuzione e dipendenze
 
