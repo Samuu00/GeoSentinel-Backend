@@ -16,7 +16,7 @@ const (
 )
 
 // Scrive il livello in JSON come stringa
-func (l Level) marshalText() ([]byte, error) {
+func (l Level) MarshalText() ([]byte, error) {
 	return []byte([...]string{"LOW", "MEDIUM", "HIGH"}[l]), nil
 }
 
@@ -33,7 +33,7 @@ type Hour struct {
 // DayRisk, rischio giornaliero con i motivi che l'hanno causato
 type DayRisk struct {
 	Date    string   `json:"date"`
-	Level   Level    `json:"level" `
+	Level   Level    `json:"level"`
 	Reasons []string `json:"reasons"`
 }
 

@@ -32,8 +32,8 @@ type Forecast struct {
 	Hourly struct {
 		Time        []string   `json:"time"`
 		Temperature []*float64 `json:"temperature_2m"`
-		WindSpeed   []*float64 `json:"windspeed_10m"`
-		WindGust    []*float64 `json:"windgust_10m"`
+		WindSpeed   []*float64 `json:"wind_speed_10m"`
+		WindGust    []*float64 `json:"wind_gusts_10m"`
 		Snowfall    []*float64 `json:"snowfall"`
 		WeatherCode []*int     `json:"weather_code"`
 	} `json:"hourly"`
@@ -77,7 +77,10 @@ func fetchForecasts(ctx context.Context, baseURL string, cells []Point) (map[Poi
 		}
 
 		for i, f := range list {
-			result[batch[i]] = f.hours()
+			// Una cella senza ore valide resta fuori: il backend rifiuta "hours" vuoto e i suoi sentieri si saltano
+			if hours := f.hours(); len(hours) > 0 {
+				result[batch[i]] = hours
+			}
 		}
 	}
 	if len(result) == 0 && lastErr != nil {

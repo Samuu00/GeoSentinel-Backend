@@ -5,11 +5,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
 )
+
+var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+const maxBody = 16 << 20
+
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
 
 type Target struct {
 	TrailId string  `json:"trailId"`
@@ -28,9 +40,8 @@ type TrailRisk struct {
 }
 
 type Snapshot struct {
-	ComputedAt time.Time   `json:"computedAt"`
-	Cells      []Cell      `json:"cells"`
-	Trails     []TrailRisk `json:"trails"`
+	Cells  []Cell      `json:"cells"`
+	Trails []TrailRisk `json:"trails"`
 }
 
 func doJson(ctx context.Context, method, address, token string, body, out any) error {
@@ -44,7 +55,9 @@ func doJson(ctx context.Context, method, address, token string, body, out any) e
 
 	for attempt, wait := 1, 2*time.Second; ; attempt, wait = attempt+1, wait*4 {
 		err := doOnce(ctx, method, address, token, payload, out)
-		if err == nil || attempt == 3 {
+		var status *statusError
+		permanent := errors.As(err, &status) && status.code < 500 && status.code != http.StatusTooManyRequests
+		if err == nil || permanent || attempt == 3 {
 			return err
 		}
 		select {
@@ -69,7 +82,7 @@ func doOnce(ctx context.Context, method, address, token string, payload []byte, 
 		request.Header.Set("X-Service-Token", token)
 	}
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		return err
 	}
@@ -77,12 +90,12 @@ func doOnce(ctx context.Context, method, address, token string, payload []byte, 
 	defer response.Body.Close()
 	if response.StatusCode/100 != 2 {
 		detail, _ := io.ReadAll(io.LimitReader(response.Body, 200))
-		return fmt.Errorf("%s %s: %s %s", method, request.URL.Path, response.Status, detail)
+		return &statusError{response.StatusCode, fmt.Sprintf("%s %s: %s %s", method, request.URL.Path, response.Status, detail)}
 	}
 
 	if out == nil {
 		return nil
 	}
 
-	return json.NewDecoder(response.Body).Decode(out)
+	return json.NewDecoder(io.LimitReader(response.Body, maxBody)).Decode(out)
 }

@@ -36,7 +36,7 @@ func (w Worker) runOnce(ctx context.Context) error {
 		return err
 	}
 
-	snapshot := Snapshot{ComputedAt: time.Now().UTC(), Cells: []Cell{}, Trails: []TrailRisk{}}
+	snapshot := Snapshot{Cells: []Cell{}, Trails: []TrailRisk{}}
 	for cell, hours := range forecasts {
 		snapshot.Cells = append(snapshot.Cells, Cell{cell.Lat, cell.Lon, hours})
 	}

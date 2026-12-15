@@ -35,3 +35,31 @@ func TestRunOnce(t *testing.T) {
 		t.Fatalf("snapshot inatteso: %s", sent)
 	}
 }
+
+// Un 401 non si ripete e un redirect non porta il token a un altro indirizzo.
+func TestBackendErrorsAreNotRetriedNorRedirected(t *testing.T) {
+	var calls, leaked int
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Service-Token") != "" {
+			leaked++
+		}
+	}))
+	defer other.Close()
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path == "/redirect/api/v1/internal/weather/targets" {
+			http.Redirect(w, r, other.URL, http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer backend.Close()
+
+	if err := (Worker{BackendUrl: backend.URL, Token: "x"}).runOnce(context.Background()); err == nil || calls != 1 {
+		t.Fatalf("401: err=%v, chiamate=%d", err, calls)
+	}
+	calls = 0
+	if err := (Worker{BackendUrl: backend.URL + "/redirect", Token: "x"}).runOnce(context.Background()); err == nil || leaked != 0 {
+		t.Fatalf("redirect: err=%v, token inoltrato %d volte", err, leaked)
+	}
+}
