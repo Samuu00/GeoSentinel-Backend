@@ -4,7 +4,7 @@ COPY go.mod ./
 COPY *.go ./
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /weather-worker .
 
-FROM alpine:3.22
+FROM alpine:3.25
 RUN adduser -D worker
 COPY --from=build /weather-worker /usr/local/bin/
 USER worker
