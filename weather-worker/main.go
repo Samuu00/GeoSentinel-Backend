@@ -31,6 +31,11 @@ func (w Worker) runOnce(ctx context.Context) error {
 			unique[cellOf(p)] = true
 		}
 	}
+	// Open-Meteo gratis: 10.000 chiamate al giorno. Contando una chiamata per cella (caso peggiore, il costo delle
+	// richieste con più coordinate non è documentato) un ciclo all'ora ne usa celle × 24
+	if len(unique)*24 > 10_000 {
+		slog.Warn("Celle oltre il limite giornaliero di Open-Meteo nel caso peggiore", "celle", len(unique))
+	}
 	forecasts, err := fetchForecasts(ctx, w.MeteoUrl, slices.Collect(maps.Keys(unique)))
 	if err != nil {
 		return err
@@ -80,11 +85,17 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Dopo un errore si riprova presto (il backend può partire dopo il worker nel compose), poi sempre più piano:
+	// ogni ciclo fallito può aver già consumato le chiamate a Open-Meteo
+	retry := 30 * time.Second
 	for {
 		wait := time.Hour
 		if err := worker.runOnce(ctx); err != nil {
-			slog.Error("ciclo fallito", "error", err)
-			wait = 5 * time.Minute
+			wait = retry
+			retry = min(retry*2, time.Hour)
+			slog.Error("ciclo fallito", "error", err, "prossimo", wait)
+		} else {
+			retry = 30 * time.Second
 		}
 		select {
 		case <-ctx.Done():

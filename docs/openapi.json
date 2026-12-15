@@ -65,6 +65,9 @@
   }, {
     "description" : "Endpoints for environmental and trail hazards reporting and management",
     "name" : "Hazard Reports"
+  }, {
+    "description" : "Local weather and weather risk on trails (data: Open-Meteo.com, CC BY 4.0)",
+    "name" : "Weather"
   } ],
   "paths" : {
     "/api/v1/admin/mfa-resets" : {
@@ -9492,6 +9495,144 @@
         "summary" : "Change password: revokes every session and returns new tokens",
         "tags" : [ "User Profile" ]
       }
+    },
+    "/api/v1/weather" : {
+      "get" : {
+        "operationId" : "getLocalWeather",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "lat",
+          "required" : true,
+          "schema" : {
+            "type" : "number",
+            "format" : "double",
+            "maximum" : 90.0,
+            "minimum" : -90.0
+          }
+        }, {
+          "in" : "query",
+          "name" : "lon",
+          "required" : true,
+          "schema" : {
+            "type" : "number",
+            "format" : "double",
+            "maximum" : 180.0,
+            "minimum" : -180.0
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/LocalWeatherResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Invalid request (validation-error)"
+          },
+          "429" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Rate limit exceeded, see Retry-After (rate-limit-exceeded)"
+          },
+          "500" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Unexpected error (internal-error)"
+          }
+        },
+        "summary" : "Current-hour weather of the nearest forecast cell within 50 km; 404 without data newer than 6 hours",
+        "tags" : [ "Weather" ]
+      }
+    },
+    "/api/v1/weather/trails/{trailId}" : {
+      "get" : {
+        "operationId" : "getTrailWeatherRisk",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "trailId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TrailWeatherRiskResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Invalid request (validation-error)"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Resource not found or not visible to the caller (not-found)"
+          },
+          "429" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Rate limit exceeded, see Retry-After (rate-limit-exceeded)"
+          },
+          "500" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "Unexpected error (internal-error)"
+          }
+        },
+        "summary" : "Weather risk on a trail for today and tomorrow (Europe/Rome); LOW means no relevant phenomena forecast, not safe",
+        "tags" : [ "Weather" ]
+      }
     }
   },
   "components" : {
@@ -10086,6 +10227,39 @@
           }
         },
         "required" : [ "contentType", "originalFilename", "sizeBytes" ]
+      },
+      "LocalWeatherResponse" : {
+        "type" : "object",
+        "properties" : {
+          "computedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "snowfall" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "temperature" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "time" : {
+            "type" : "string"
+          },
+          "weatherCode" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "windGust" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "windSpeed" : {
+            "type" : "number",
+            "format" : "double"
+          }
+        },
+        "required" : [ "computedAt", "snowfall", "temperature", "time", "weatherCode", "windGust", "windSpeed" ]
       },
       "LoginRequest" : {
         "type" : "object",
@@ -11229,6 +11403,22 @@
         },
         "required" : [ "difficulty", "id", "lengthM", "name", "path", "status" ]
       },
+      "TrailWeatherRiskResponse" : {
+        "type" : "object",
+        "properties" : {
+          "computedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "days" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/WeatherRiskDayResponse"
+            }
+          }
+        },
+        "required" : [ "computedAt", "days" ]
+      },
       "UpdateCapacityRequest" : {
         "type" : "object",
         "properties" : {
@@ -11424,6 +11614,27 @@
           }
         },
         "required" : [ "createdAt", "displayName", "email", "hasPassword", "id", "mfaEnabled", "role" ]
+      },
+      "WeatherRiskDayResponse" : {
+        "type" : "object",
+        "properties" : {
+          "date" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "level" : {
+            "type" : "string",
+            "enum" : [ "LOW", "MEDIUM", "HIGH" ]
+          },
+          "reasons" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "THUNDERSTORM", "WIND", "SNOW", "FROST" ]
+            }
+          }
+        },
+        "required" : [ "date", "level", "reasons" ]
       }
     },
     "securitySchemes" : {

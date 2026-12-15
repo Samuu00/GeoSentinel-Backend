@@ -5,11 +5,13 @@ package it.unical.geosentinel.trail.application;
 
 import it.unical.geosentinel.shared.config.CacheConfig;
 import it.unical.geosentinel.shared.domain.exception.ResourceNotFoundException;
+import it.unical.geosentinel.shared.web.geo.GeoPointDto;
 import it.unical.geosentinel.shared.web.geo.GeometryMapper;
 import it.unical.geosentinel.trail.application.dto.TrailCommands.BoundingBox;
 import it.unical.geosentinel.trail.application.dto.TrailCommands.CreateTrailCommand;
 import it.unical.geosentinel.trail.application.dto.TrailCommands.GeoQuery;
 import it.unical.geosentinel.trail.application.dto.TrailCommands.TrailDetail;
+import it.unical.geosentinel.trail.application.dto.TrailCommands.TrailSamplePoints;
 import it.unical.geosentinel.trail.application.dto.TrailCommands.TrailSummary;
 import it.unical.geosentinel.trail.application.dto.TrailCommands.UpdateTrailCommand;
 import it.unical.geosentinel.trail.domain.Trail;
@@ -21,7 +23,10 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -79,6 +84,23 @@ public class TrailService {
         return trailRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Trail", id));
     }
+
+    /**
+     * Inizio, metà e fine di ogni sentiero, per il worker meteo (M15).
+     *
+     * @return i punti di tutti i sentieri
+     */
+    // ponytail: tutti i sentieri in una risposta; con decine di migliaia di sentieri andrebbe paginata
+    @Transactional(readOnly = true)
+    public List<TrailSamplePoints> samplePoints() {
+        Map<UUID, List<GeoPointDto>> byTrail = new LinkedHashMap<>();
+        for (Object[] row : trailRepository.findSamplePoints()) {
+            byTrail.computeIfAbsent(UUID.fromString((String) row[0]), id -> new ArrayList<>())
+                    .add(new GeoPointDto(((Number) row[1]).doubleValue(), ((Number) row[2]).doubleValue()));
+        }
+        return byTrail.entrySet().stream().map(e -> new TrailSamplePoints(e.getKey(), e.getValue())).toList();
+    }
+
     /**
      * Cerca i sentieri entro un raggio da un punto, dal più vicino. Raggio e numero di risultati vengono
      * ricondotti ai limiti massimi del service anche se il chiamante chiede di più.

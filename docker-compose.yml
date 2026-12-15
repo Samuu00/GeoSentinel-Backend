@@ -11,7 +11,7 @@ services:
     build: ./weather-worker
     container_name: geosentinel-weather-worker
     profiles: [ "weather" ]
-    restart: unless-stopped
+    restart: on-failure:3 # senza token esce subito: niente riavvii infiniti
     environment:
       BACKEND_URL: ${WEATHER_BACKEND_URL:-http://host.docker.internal:8080}
       WEATHER_SERVICE_TOKEN: ${WEATHER_SERVICE_TOKEN:-}

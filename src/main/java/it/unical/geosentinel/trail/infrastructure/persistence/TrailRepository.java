@@ -86,4 +86,19 @@ public interface TrailRepository extends JpaRepository<Trail, UUID>{
             LIMIT :limit
             """, nativeQuery = true)
     List<Trail> findIntersecting(@Param("minLon") double minLon, @Param("minLat") double minLat, @Param("maxLon") double maxLon, @Param("maxLat") double maxLat, @Param("limit") int limit);
+
+    /**
+     * Inizio, metà e fine del tracciato di ogni sentiero, per il worker meteo (M15). Una riga per punto, in ordine
+     * di sentiero e di posizione: id come stringa, latitudine ({@code ST_Y}), longitudine ({@code ST_X}).
+     *
+     * @return le righe {@code [id, lat, lon]}
+     */
+    @Query(value = """
+            SELECT CAST(t.id AS varchar), ST_Y(p.pt), ST_X(p.pt)
+            FROM trails t
+            CROSS JOIN LATERAL (VALUES (0.0), (0.5), (1.0)) f(x)
+            CROSS JOIN LATERAL (SELECT ST_LineInterpolatePoint(t.path, f.x) AS pt) p
+            ORDER BY t.id, f.x
+            """, nativeQuery = true)
+    List<Object[]> findSamplePoints();
 }

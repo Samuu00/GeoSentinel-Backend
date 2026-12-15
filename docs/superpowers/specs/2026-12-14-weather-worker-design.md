@@ -43,7 +43,7 @@ Enum definitivi (quelli del client generato sono rigidi): `LOW`, `MEDIUM`, `HIGH
 | MEDIUM | raffiche ≥ 50 km/h; neve > 0; temperatura ≤ 0 °C |
 | LOW | tutto il resto |
 
-**Le soglie sono una proposta, senza fonte.** Prima di citarle in tesi vanno confermate su una fonte.
+**Aggiornato il 15/12:** le soglie di questa tabella sono state sostituite da quelle con una fonte in ADR-0031 (vento medio Beaufort 50/62 km/h, neve 5/15 cm in 24 ore, gelo con minima < 0 °C).
 
 ## Backend (feature `weather/`)
 - **Migrazione `V26`:** `weather_cells(lat, lon, computed_at, hours jsonb)`, chiave `(lat, lon)`;

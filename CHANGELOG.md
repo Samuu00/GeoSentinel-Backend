@@ -11,6 +11,13 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
   posto torna pubblico. Nessuna modifica allo schema né al contratto OpenAPI.
 
 ### Aggiunto
+- Meteo della zona e rischio sui sentieri (M15, migrazione V26, feature `weather/`, worker in Go in `weather-worker/`).
+  Rotte pubbliche `no-store`: `getLocalWeather` (`GET /weather?lat&lon`, ora in corso della cella entro 50 km) e
+  `getTrailWeatherRisk` (`GET /weather/trails/{trailId}`, oggi e domani, `LOW`/`MEDIUM`/`HIGH` con i motivi); 404 senza
+  dati più recenti di 6 ore. Rotte interne del worker (`/internal/weather/targets` e `/snapshot`) protette da
+  `X-Service-Token` (`WEATHER_SERVICE_TOKEN`, almeno 32 caratteri; senza, 404) e fuori dal contratto OpenAPI. Dati:
+  Open-Meteo.com (CC BY 4.0). Soglie del rischio con una fonte in ADR-0031: vento medio (Beaufort 7 e 8), neve in
+  24 ore (DGR Emilia-Romagna 1761/2020), gelo (minima sotto 0 °C, ETCCDI).
 - Post dei posti dei funghi: `authorAvatarMediaId` e `authorAvatarUrl` in `SpotPostResponse` (foto profilo
   dell'autore, URL firmato; null se non ne ha una). Campi nullable nuovi, compatibili con i client esistenti; la foto
   profilo per id resta visibile solo al proprietario.

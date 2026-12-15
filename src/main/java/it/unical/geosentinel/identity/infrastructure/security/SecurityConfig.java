@@ -298,6 +298,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, TOKENLESS_AUTH_PATHS.toArray(String[]::new)).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/trails/**", "/api/v1/pois/**", "/api/v1/ski-resorts/**",
                                 "/api/v1/mushrooms/species", "/api/v1/mushrooms/season").permitAll()
+                        // Meteo (M15): pubblico ma fuori da PUBLIC_CATALOG, resta no-store perché porta la posizione
+                        .requestMatchers(HttpMethod.GET, "/api/v1/weather", "/api/v1/weather/trails/*").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/actuator/health").permitAll()
                         .anyRequest().authenticated()
                     )

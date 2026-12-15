@@ -2017,10 +2017,15 @@ Il codice lo scrivi tu. Ordine dei passi:
   `risk.go` (`func Assess(hours []Hour) Assessment`, funzione pura) con `risk_test.go`; `Dockerfile`, servizio nel
   compose, `go test ./...` in CI, `gomod` in Dependabot. Conviene partire da `risk.go`: si prova senza rete.
   - Fatto quando: con backend e worker accesi le due tabelle si riempiono; misurato il numero di celle.
+- **Fatto il 15/12 (M15.1–M15.4, completate da Claude su richiesta):** persistenza con `JdbcClient` (upsert, `jsonb`,
+  `varchar[]`) invece di entità JPA, quindi niente `WeatherCell`/`TrailWeatherRisk`; `computed_at` lo scrive il
+  backend con il suo `Clock` (il worker non manda più l'ora); un sentiero cancellato tra `targets` e `snapshot` si
+  ignora; catena di sicurezza `@Order(1)` in `weather/infrastructure/security/InternalApiSecurityConfig`. Test:
+  `WeatherIT` (5), `ServiceTokenFilterTest`, `go test` (2).
 - **M15.5 — App** (M17 del piano mobile): mini chip accanto a `DaylightChip` (`core/ui/Sky.kt`), rischio nel dettaglio
   del sentiero, attribuzione a Open-Meteo.
   - Fatto quando: provato sull'emulatore; senza dati il chip non compare.
-- **M15.6 — Chiusura:** fonte per le soglie, ADR-0031, `CHANGELOG.md`, `docs/operations.md`.
+- ~~**M15.6 — Chiusura:**~~ fatta il 15/12: soglie con fonte (vento medio Beaufort, neve DGR Emilia-Romagna 1761/2020, gelo ETCCDI), ADR-0031, `CHANGELOG.md`, `docs/operations.md`, compose con `restart: on-failure:3`.
 
 ## 4. Ordine di esecuzione e dipendenze
 

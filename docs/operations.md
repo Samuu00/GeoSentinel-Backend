@@ -31,6 +31,8 @@ Compose) o dall'ambiente del container. Modello completo in [`.env.example`](../
 | `MINIO_PUBLIC_ENDPOINT` | no | `http://localhost:9000` | Indirizzo di MinIO visto dal telefono o dall'emulatore, entra nella firma degli URL |
 | `PUSH_ENABLED` | no | `false` | Accende FCM; altrimenti le push vanno solo nel log |
 | `GOOGLE_APPLICATION_CREDENTIALS` | se `PUSH_ENABLED` |  | Percorso del JSON dell'account di servizio Firebase |
+| `WEATHER_SERVICE_TOKEN` | per il meteo |  | Token tra worker meteo e backend, almeno 32 caratteri (`openssl rand -hex 24`); vuoto = rotte interne spente (404) |
+| `WEATHER_BACKEND_URL` | no | `http://host.docker.internal:8080` | Indirizzo del backend visto dal worker nel compose (`http://backend:8080` se anche il backend è nel compose) |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER`, `MAIL_PASSWORD`, `MAIL_FROM`, `MAIL_SMTP_AUTH`, `MAIL_STARTTLS` | per inviare le email |  | Server SMTP delle email (reset della password, 2FA), ad esempio Gmail con una password per le app; il compose non ha un server di posta |
 
 Parametri applicativi principali (`application.properties`):
@@ -111,6 +113,25 @@ distribuisce all'app. Una versione nuova si pubblica in tre passi.
 Una classe nuova senza riga in `mushroom_species` blocca la registrazione: va aggiunta prima a
 `R__mushroom_model_classes.sql`, con nome scientifico e fonte (pericolosità solo con una fonte, mai `EDIBLE`).
 I file su MinIO non si cancellano mai: una versione registrata resta scaricabile per il rollback.
+
+## Worker meteo (M15, ADR-0031)
+
+Il worker in `weather-worker/` gira a parte, nel profilo `weather` del compose, e parla solo con il backend e con
+Open-Meteo. Serve `WEATHER_SERVICE_TOKEN` nel `.env`, uguale per entrambi.
+
+```bash
+docker compose --profile weather up -d --build weather-worker   # nel compose
+docker compose logs -f weather-worker                           # "Meteo aggiornato celle=... sentieri=..."
+cd weather-worker && BACKEND_URL=http://localhost:18080 WEATHER_SERVICE_TOKEN=... go run .   # fuori dal compose
+```
+
+- Un ciclo all'avvio e poi ogni ora; dopo un errore riprova tra 30 s, poi raddoppia l'attesa a ogni errore di fila (fino a un'ora). Senza token il container esce e, con
+  `restart: on-failure:3`, si ferma dopo tre tentativi.
+- I dati valgono 6 ore: se il worker è fermo da più tempo, l'app non mostra il meteo (404) invece di uno vecchio.
+- Il backend sulla 8080 del PC: il default `host.docker.internal:8080` va cambiato se il backend gira su un'altra
+  porta, altrimenti il token arriva a chi occupa la 8080.
+- Limiti di Open-Meteo (gratis, non commerciale): 600 chiamate al minuto, 5.000 l'ora, 10.000 al giorno. Il 15/12 le
+  celle erano 103 (circa 2.500 chiamate al giorno nel caso peggiore).
 
 ## Lavori programmati
 

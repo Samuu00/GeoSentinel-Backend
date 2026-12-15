@@ -14,12 +14,18 @@ func TestAssess(t *testing.T) {
 		want  Level
 	}{
 		{"calmo", []Hour{at("10:00", calm)}, Low},
-		{"raffiche 50", []Hour{at("10:00", Hour{Temperature: 10, WindGust: 50})}, Medium},
-		{"raffiche 70", []Hour{at("10:00", Hour{Temperature: 10, WindGust: 70})}, High},
+		{"raffiche forti ma vento medio debole", []Hour{at("10:00", Hour{Temperature: 10, WindSpeed: 20, WindGust: 90})}, Low},
+		{"vento 49,9", []Hour{at("10:00", Hour{Temperature: 10, WindSpeed: 49.9})}, Low},
+		{"vento 50", []Hour{at("10:00", Hour{Temperature: 10, WindSpeed: 50})}, Medium},
+		{"vento 62", []Hour{at("10:00", Hour{Temperature: 10, WindSpeed: 62})}, High},
+		{"vento di notte ignorato", []Hour{at("03:00", Hour{Temperature: 10, WindSpeed: 90}), at("10:00", calm)}, Low},
 		{"temporale", []Hour{at("10:00", Hour{Temperature: 10, WeatherCode: 95})}, High},
-		{"neve sommata", []Hour{at("10:00", Hour{Temperature: 1, Snowfall: 2}), at("11:00", Hour{Temperature: 1, Snowfall: 3})}, High},
-		{"gelo", []Hour{at("10:00", Hour{Temperature: 0})}, Medium},
-		{"notte ignorata", []Hour{at("03:00", Hour{WindGust: 90}), at("10:00", calm)}, Low},
+		{"temporale di notte ignorato", []Hour{at("23:00", Hour{Temperature: 10, WeatherCode: 99})}, Low},
+		{"neve 4,9", []Hour{at("10:00", Hour{Temperature: 1, Snowfall: 4.9})}, Low},
+		{"neve 5", []Hour{at("10:00", Hour{Temperature: 1, Snowfall: 5})}, Medium},
+		{"neve notturna sommata a 15", []Hour{at("02:00", Hour{Temperature: 1, Snowfall: 10}), at("10:00", Hour{Temperature: 1, Snowfall: 5})}, High},
+		{"zero gradi non è gelo", []Hour{at("10:00", Hour{Temperature: 0})}, Low},
+		{"gelo notturno", []Hour{at("04:00", Hour{Temperature: -0.5}), at("10:00", calm)}, Medium},
 	}
 	for _, c := range cases {
 		got := assess(c.hours)

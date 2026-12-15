@@ -17,14 +17,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MigrationIT extends AbstractIntegrationTest {
 
     /**
-     * Legge lo storico di Flyway e si aspetta tutte e sole le migrazioni versionate, da 1 a 25, nell'ordine
+     * Legge lo storico di Flyway e si aspetta tutte e sole le migrazioni versionate, da 1 a 26, nell'ordine
      * di installazione, e tra le ripetibili solo le schede ridotte e il catalogo dei funghi. I dati di esempio non devono comparire.
      */
     @Test
     void allVersionedMigrationsAreAppliedAndTheSeedIsNot() {
         List<String> versions = jdbcTemplate.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank", String.class);
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26");
 
         // Le migrazioni ripetibili con i dati di esempio (cartella db/seed) sono attive solo nel profilo
         // "local": nel profilo di test ci sono solo le specie dei funghi (db/migration), che serve in ogni profilo.

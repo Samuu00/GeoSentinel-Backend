@@ -4,6 +4,7 @@
 package it.unical.geosentinel.trail.application.dto;
 
 import it.unical.geosentinel.shared.web.geo.GeoJsonLineString;
+import it.unical.geosentinel.shared.web.geo.GeoPointDto;
 import it.unical.geosentinel.shared.web.geo.GeometryMapper;
 import it.unical.geosentinel.trail.domain.Difficulty;
 import it.unical.geosentinel.trail.domain.TrailStatus;
@@ -11,12 +12,21 @@ import it.unical.geosentinel.trail.domain.Trail;
 import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.simplify.DouglasPeuckerSimplifier;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
  * Contenitore dei record usati dal service dei sentieri.
  */
 public class TrailCommands {
+    /**
+     * Punti di un sentiero su cui il worker meteo scarica le previsioni: inizio, metà e fine.
+     *
+     * @param trailId sentiero
+     * @param points  i tre punti, dall'inizio alla fine
+     */
+    public record TrailSamplePoints(UUID trailId, List<GeoPointDto> points) {}
+
     /**
      * Dati per creare un sentiero.
      *

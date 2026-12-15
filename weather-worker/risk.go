@@ -37,11 +37,27 @@ type DayRisk struct {
 	Reasons []string `json:"reasons"`
 }
 
-// Calcola il rischio di ogni giorno guardando solo le ore dalle 6 alle 20
+// Soglie del rischio, ognuna con la sua fonte (lette il 15/12/2026):
+//   - temporale: codici WMO 95-99, "Thunderstorm" nella tabella di https://open-meteo.com/en/docs;
+//   - vento medio a 10 m (non le raffiche: la scala Beaufort è definita sul vento medio),
+//     https://www.rmets.org/metmatters/beaufort-wind-scale: forza 7 (50-61 km/h) "inconvenience felt when
+//     walking against the wind" -> MEDIUM; forza 8 (da 62 km/h) "generally impedes progress" -> HIGH;
+//   - neve nuova in 24 ore, Regione Emilia-Romagna, DGR 1761/2020 allegato 3 (Tabella_Scenari_Neve.pdf):
+//     allerta gialla da 5 cm in collina -> MEDIUM, da 15 cm in montagna -> HIGH (la quota della cella non si conosce,
+//     quindi si prende la soglia più bassa);
+//   - gelo: minima del giorno sotto 0 °C, "frost day" dell'ETCCDI (FD, TN < 0 °C),
+//     https://etccdi.pacificclimate.org/list_27_indices.shtml -> MEDIUM.
+const (
+	windMedium, windHigh = 50.0, 62.0 // km/h, vento medio
+	snowMedium, snowHigh = 5.0, 15.0  // cm in 24 ore
+)
+
+// Calcola il rischio di ogni giorno. Temporali e vento contano solo dalle 6 alle 20 (quando si cammina),
+// neve e gelo su tutte le 24 ore, come le definizioni delle fonti.
 func assess(hours []Hour) []DayRisk {
 	type totals struct {
 		storm, frost bool
-		gust, snow   float64
+		wind, snow   float64
 	}
 
 	days := map[string]*totals{}
@@ -51,20 +67,18 @@ func assess(hours []Hour) []DayRisk {
 		}
 
 		date, clock := h.Time[:10], h.Time[11:13]
-		if clock < "06" || clock > "20" {
-			continue
-		}
-
 		d := days[date]
 		if d == nil {
 			d = &totals{}
 			days[date] = d
 		}
 
-		d.storm = d.storm || (h.WeatherCode >= 95 && h.WeatherCode <= 99)
-		d.frost = d.frost || h.Temperature <= 0
-		d.gust = max(d.gust, h.WindGust)
+		d.frost = d.frost || h.Temperature < 0
 		d.snow += h.Snowfall
+		if clock >= "06" && clock <= "20" {
+			d.storm = d.storm || (h.WeatherCode >= 95 && h.WeatherCode <= 99)
+			d.wind = max(d.wind, h.WindSpeed)
+		}
 	}
 
 	result := []DayRisk{}
@@ -78,10 +92,10 @@ func assess(hours []Hour) []DayRisk {
 			}
 		}
 		add(d.storm, "THUNDERSTORM", High)
-		add(d.gust >= 70, "WIND", High)
-		add(d.gust >= 50 && d.gust < 70, "WIND", Medium)
-		add(d.snow >= 5, "SNOW", High)
-		add(d.snow > 0 && d.snow < 5, "SNOW", Medium)
+		add(d.wind >= windHigh, "WIND", High)
+		add(d.wind >= windMedium && d.wind < windHigh, "WIND", Medium)
+		add(d.snow >= snowHigh, "SNOW", High)
+		add(d.snow >= snowMedium && d.snow < snowHigh, "SNOW", Medium)
 		add(d.frost, "FROST", Medium)
 		result = append(result, risk)
 	}
