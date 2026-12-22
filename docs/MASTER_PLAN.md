@@ -3,7 +3,7 @@
 > Ruolo di Claude: mentore/architetto/reviewer. **Il codice lo scrivi tu.** Qui trovi solo struttura, contratti (firme), vincoli e checkpoint.
 > Regola di avanzamento: un task si chiude solo quando **tutti** i suoi checkpoint passano. Poi chiedi la review (vedi §5).
 >
-> **Stato (10/11): M0–M9 completate, più l'audit della 2FA del 10/11 (ADR-0026, `V17__mfa_setup_email_code`).** M8 (verifica in due passaggi) e M9 (foto profilo) sono integrate e provate anche nell'app (sue M10 e M11, emulatore e iPhone). M7 è il backend per l'app mobile Kotlin Multiplatform (unico client, nessun frontend web), che dal 12/10 è a M9 (`../GeoSentinel-Mobile`): i checkpoint di M7 che richiedevano l'app (push FCM, foto dall'emulatore → `READY`, flusso completo) sono stati provati da lì; restano le push su iOS (APNs, serve un account Apple).
+> **Stato (22/12): M0–M15 completate e integrate nell'app** (`../GeoSentinel-Mobile`, sue M0–M17), migrazioni fino a V26. M8 (verifica in due passaggi) e M9 (foto profilo) sono integrate e provate anche nell'app (sue M10 e M11, emulatore e iPhone). M7 è il backend per l'app mobile Kotlin Multiplatform (unico client, nessun frontend web), i checkpoint di M7 che richiedevano l'app sono stati provati da lì (l'ultimo il 22/12); restano le push su iOS (APNs, serve un account Apple).
 > Dopo M7, su richiesta dell'app (dettagli in `CHANGELOG.md` e negli ADR):
 > - ADR-0019: periodo di grazia di 60 s sul refresh token appena ruotato (`V10__refresh_token_successor`);
 > - ADR-0020: percorso semplificato nei sentieri della bbox, bbox per `ST_Intersects`;
@@ -20,6 +20,9 @@
 > - **Fatte:** M10 prezzo dei rifugi (27–28/11, V18), M11 pagamenti con Stripe (30/11, V19, ADR-0029), M11.1 scelta tra carta e PayPal (30/11, V20).
 > - **30/11, file cancellati dopo il commit** (V21, `media_object_deletions`): §7.4, punto 1. `./mvnw verify` verde, due IT nuovi in `MediaUploadIT`, CI verde, V21 applicata nel compose.
 > - **01/12, M12** impianti sciistici e skipass (V22, feature `ski/`): `./mvnw clean verify` verde (130 unit + 395 IT), integrata nell'app (sua M14) e provata sull'emulatore con Stripe.
+> - **07/12, M13 e M13.1** funghi, posti segnalati, foto e post (V23, V24, feature `mushroom/`).
+> - **08–10/12, M14** riconoscimento dei funghi sul telefono (ADR-0030, V25; modello in `../GeoSentinel-ML`), provato su emulatore e iPhone; poi la foto profilo dell'autore nei post.
+> - **14–21/12, M15** meteo e rischio sui sentieri con un worker in Go (ADR-0031, V26, feature `weather/`, `weather-worker/`), integrato nell'app il 21/12.
 > - Il simulatore delle frane (vecchia M10, ADR-0022/0023) è diventato un progetto a parte (26/11).
 > **Cosa manca, in ordine: §7.**
 > M3 e M4 verificate anche dal vivo contro MinIO e Redis del compose, M5.3 nel browser. Limiti noti accettati: vedi le note "Limite noto" in M4.2 e M2.3/M2.7.
@@ -56,22 +59,25 @@
 ```
 GeoSentinel-Backend/
 ├── .github/
-│   ├── workflows/ci.yml   # verify (unit + IT), docker build, gitleaks
+│   ├── workflows/ci.yml   # verify (unit + IT), docker build, gitleaks, weather-worker (go vet, go test)
 │   └── dependabot.yml
-├── docker-compose.yml     # postgres, redis, minio (pgsty), minio-init; backend col profilo "app"
+├── docker-compose.yml     # postgres, redis, minio (pgsty), minio-init, graphhopper; backend col profilo "app", weather-worker col profilo "weather"
 ├── Dockerfile
 ├── .dockerignore
 ├── .env.example
 ├── pom.xml
-├── CONTRIBUTING.md, SECURITY.md, CHANGELOG.md
+├── SECURITY.md, CHANGELOG.md
+├── weather-worker/        # worker meteo in Go (M15): main, backend, openMeteo, risk + test, Dockerfile
 ├── tools/                 # osm-import (dati della Calabria), routing (estratto OSM per GraphHopper)
 ├── docs/
 │   ├── README.md          # indice della documentazione
 │   ├── MASTER_PLAN.md
 │   ├── architecture.md    # arc42 + C4
-│   ├── adr/               # Architecture Decision Records (0001–0028 + template)
+│   ├── adr/               # Architecture Decision Records (0001–0031 + template; 0022 e 0023 ritirati)
 │   ├── api-guide.md       # guida per chi sviluppa il client
 │   ├── operations.md      # runbook
+│   ├── security-audit-2026-10.md
+│   ├── superpowers/specs/ # disegno del worker meteo
 │   └── openapi.json       # contratto (OpenApiContractIT)
 └── src/
     ├── main/
@@ -172,9 +178,10 @@ GeoSentinel-Backend/
     │   │   │   │   └── storage/      MinioObjectStorage, MinioConfig, MinioProperties
     │   │   │   └── web/           MediaController (/api/v1/media), dto/ MediaDtos, MediaMapper
     │   │   │
-    │   │   ├── payment/      # (M11, pianificata) PaymentService, port/PaymentProvider, StripePaymentProvider, PaymentExpiryJob
+    │   │   ├── payment/      # (M11) PaymentService, PaymentReconciliationJob, port/PaymentProvider, StripePaymentProvider
     │   │   ├── ski/          # (M12) SkiResort, SkiPassBooking, SkiResortService, SkiPassService, SkiPassCheckoutService
-    │   │   ├── mushroom/     # (M13–M14, pianificate) specie, posti, MushroomIdentifier + ClaudeMushroomIdentifier
+    │   │   ├── mushroom/     # (M13–M14) MushroomSeasonService, MushroomSpotService, MushroomModelService
+    │   │   ├── weather/      # (M15) WeatherService (JdbcClient), InternalWeatherController, InternalApiSecurityConfig
     │   │   │
     │   │   └── notification/                         # dispositivi e push (M7.4)
     │   │       ├── domain/        DeviceToken, DevicePlatform
@@ -189,7 +196,7 @@ GeoSentinel-Backend/
     │       ├── application-local.properties
     │       ├── scripts/token_bucket.lua
     │       └── db/
-    │           ├── migration/   V1__extensions.sql … V9__device_tokens.sql
+    │           ├── migration/   V1__extensions.sql … V26__weather.sql, R__mushroom_species.sql, R__mushroom_model_classes.sql
     │           └── seed/        R__base_users.sql (per primo), R__calabria_*.sql, R__local_seed.sql   (solo profilo local)
     └── test/
         ├── java/it/unical/geosentinel/
@@ -202,6 +209,7 @@ GeoSentinel-Backend/
         │   ├── emergency/ SosAlertTest, SosAssignmentConcurrencyIT, SosNotificationRecoveryIT
         │   ├── notification/ SosPushIT (M7.4)
         │   ├── media/     MediaPolicyTest, MediaServiceTest (+ MediaUploadIT in M7.5)
+        │   ├── payment/, ski/, mushroom/, weather/   test delle milestone M11–M15
         │   └── shared/    ProblemDetailWriterTest, GeoJsonLineStringTest, MaxUtf8BytesTest,
         │                  MigrationIT, IdempotencyIT, ProblemDetailContractIT, OpenApiContractIT (M7.1), MobileNetworkIT (M7.3)
         └── resources/application-test.properties   (springdoc acceso solo per OpenApiContractIT)
@@ -969,7 +977,7 @@ apposta con un dominio proprio.
 - [x] `MigrationIT` con V14; `docs/openapi.json` rigenerato; `./mvnw clean verify` verde: 61 unit + 163 IT
 - [x] client OAuth Web, Android (SHA-1 del debug) e iOS nella Google Cloud Console, Web e iOS in `GOOGLE_CLIENT_IDS` (18/10)
 - [x] integrato nell'app KMP (18/10): Credential Manager su Android, SDK GoogleSignIn su iOS (vedi "Dopo M9" del suo piano)
-- [ ] dal vivo: primo accesso con un account Google vero (201, data di nascita), poi 200; su iPhone il bundle id riscritto da xtool deve combaciare con il client iOS
+- [x] (provato dall'utente il 22/12, Android e iPhone) dal vivo: primo accesso con un account Google vero (201, data di nascita), poi 200; su iPhone il bundle id riscritto da xtool deve combaciare con il client iOS
 
 **Bug corretti nella review (18/10):** non compilava (`GoogleProperties.jwtSetUri` contro `jwkSetUri()`, import di `RemoteKeySourceException` dal package sbagliato, costruttore di `AuthService` nei test); presa dell'account con email non verificata nel caso "account nuovo"; seconda identità Google sullo stesso account; issuer senza schema → 500; doppio primo accesso → 500; token senza `exp` accettato; email oltre 254 caratteri → 500; il dominio importava `application.UserProfile`.
 
@@ -1079,7 +1087,7 @@ apposta con un dominio proprio.
 **Checkpoint M7:**
 - [x] `./mvnw verify` verde (42 unit + 104 IT, 01/10)
 - [x] client Kotlin generato dal `docs/openapi.json` committato (M7.1, generato e controllato fuori dal progetto dell'app)
-- [ ] flusso completo dall'app su Android e iOS: registrazione → login → sentieri vicini → segnalazione con foto → SOS → notifica push all'operatore → cancellazione dell'account. **Richiede l'app KMP**: ogni passo è già coperto lato backend dagli IT (`AuthFlowIT`, `TrailSpatialQueryIT`, `MediaUploadIT`, `SosPushIT`, `UserAccountIT`)
+- [x] (provato dall'utente il 22/12; push solo su Android, su iPhone manca la chiave APNs) flusso completo dall'app su Android e iOS: registrazione → login → sentieri vicini → segnalazione con foto → SOS → notifica push all'operatore → cancellazione dell'account. **Richiede l'app KMP**: ogni passo è già coperto lato backend dagli IT (`AuthFlowIT`, `TrailSpatialQueryIT`, `MediaUploadIT`, `SosPushIT`, `UserAccountIT`)
 
 ---
 
@@ -1812,6 +1820,9 @@ DELETE /api/v1/mushroom-spots/{id}             deleteMushroomSpot
 
 ### Milestone 14 — Riconoscimento dei funghi da foto con l'AI (proxy)
 
+> **Superata l'08/12, mai scritta:** il riconoscimento gira sul telefono (sezione "M14" qui sotto, ADR-0030).
+> I checkpoint di questa versione non valgono più.
+
 > Su M13. Nuovo **ADR-0030**. Il codice lo scrivi tu.
 
 **Obiettivo:** l'utente fotografa un fungo; il backend manda la foto a un modello AI e restituisce le specie
@@ -1871,16 +1882,16 @@ POST /api/v1/mushrooms/identify   multipart `photo`   operationId identifyMushro
 ```
 
 **Checkpoint:**
-- [ ] `ClaudeMushroomIdentifierTest` (client finto): blocco immagine in base64, `output_config.format`; rifiuto →
+- (non più valido) `ClaudeMushroomIdentifierTest` (client finto): blocco immagine in base64, `output_config.format`; rifiuto →
   `NotRecognized`; timeout → `IdentificationUnavailableException`
-- [ ] IT: file di 6 MB → 413 problem+json, non 500
-- [ ] IT (identifier finto): `disclaimer` sempre presente; candidato velenoso nel catalogo → `dangerWarning`; 11°
+- (non più valido) IT: file di 6 MB → 413 problem+json, non 500
+- (non più valido) IT (identifier finto): `disclaimer` sempre presente; candidato velenoso nel catalogo → `dangerWarning`; 11°
   tentativo del giorno → 429; Redis giù → nessuna chiamata al modello (fail-closed); foto non JPEG → 415; né la foto
   né il base64 nei log (appender di test)
-- [ ] Dal vivo: latenza misurata su 5 foto, timeout fissato di conseguenza (sotto i 30 s dell'app)
-- [ ] Dal vivo con la chiave nel `.env`: una foto di porcino e una di *Amanita* → candidati sensati, `dangerWarning`
+- (non più valido) Dal vivo: latenza misurata su 5 foto, timeout fissato di conseguenza (sotto i 30 s dell'app)
+- (non più valido) Dal vivo con la chiave nel `.env`: una foto di porcino e una di *Amanita* → candidati sensati, `dangerWarning`
   sulla seconda; una foto senza funghi → 422
-- [ ] `docs/openapi.json` rigenerato; `./mvnw verify` verde
+- (non più valido) `docs/openapi.json` rigenerato; `./mvnw verify` verde
 
 ---
 
@@ -2022,7 +2033,7 @@ Il codice lo scrivi tu. Ordine dei passi:
   backend con il suo `Clock` (il worker non manda più l'ora); un sentiero cancellato tra `targets` e `snapshot` si
   ignora; catena di sicurezza `@Order(1)` in `weather/infrastructure/security/InternalApiSecurityConfig`. Test:
   `WeatherIT` (5), `ServiceTokenFilterTest`, `go test` (2).
-- **M15.5 — App** (M17 del piano mobile): mini chip accanto a `DaylightChip` (`core/ui/Sky.kt`), rischio nel dettaglio
+- **M15.5 — App** (M17 del piano mobile, fatta il 21/12): mini chip accanto a `DaylightChip` (`core/ui/Sky.kt`), rischio nel dettaglio
   del sentiero, attribuzione a Open-Meteo.
   - Fatto quando: provato sull'emulatore; senza dati il chip non compare.
 - ~~**M15.6 — Chiusura:**~~ fatta il 15/12: soglie con fonte (vento medio Beaufort, neve DGR Emilia-Romagna 1761/2020, gelo ETCCDI), ADR-0031, `CHANGELOG.md`, `docs/operations.md`, compose con `restart: on-failure:3`.
@@ -2042,7 +2053,7 @@ M0.1 → M0.2 → M0.3 → M0.4 → M0.5
   → M7
   → M8 (2FA, V15) → M9 (foto profilo, V16)
   → percorso A→B (21–22/11: ADR-0027, poi ADR-0028 con GraphHopper)
-  → M10 (prezzi, V18) → M11 (pagamenti, V19) → M11.1 (V20) → file dopo il commit (V21) → M12 (sci, V22) → M13 (funghi, V23) → M14 (AI)
+  → M10 (prezzi, V18) → M11 (pagamenti, V19) → M11.1 (V20) → file dopo il commit (V21) → M12 (sci, V22) → M13 (funghi, V23) → M13.1 (V24) → M14 (AI, V25) → M15 (meteo, V26)
 ```
 Nota: `M5.1` (GlobalExceptionHandler) conviene farlo subito dopo M2, così ogni feature successiva nasce con gli errori già nel formato giusto. `AbstractIntegrationTest` (M6.1) puoi anticiparlo dopo M1 e scrivere gli IT insieme a ogni milestone. È la scelta consigliata.
 
@@ -2087,22 +2098,22 @@ Le catene di **implementazione** (`tdd-guide`, …) scriverebbero il codice al p
 ---
 
 ## 6. Come lavoriamo da qui
-M0–M9 completate e integrate nell'app (2FA e foto profilo comprese), più il percorso A→B con GraphHopper (22/11) e la pulizia per la tesi con il rate limit del login (23–24/11). Fatte anche M10, M11 e M11.1 (27–30/11) e V21. Fatta anche M12 (01/12, V22). Prossimo lavoro: M13, poi M14.
+M0–M9 completate e integrate nell'app (2FA e foto profilo comprese), più il percorso A→B con GraphHopper (22/11) e la pulizia per la tesi con il rate limit del login (23–24/11). Fatte anche M10, M11 e M11.1 (27–30/11) e V21. Fatte anche M12 (01/12, V22), M13 e M13.1 (07/12, V23–V24), M14 (09/12, V25) e M15 (15–21/12, V26). Nessuna milestone pianificata: resta quanto elencato in §7.
 1. Aggiungi la milestone o il task qui, con contratti e checkpoint.
 2. Scrivi il codice.
 3. Chiedimi "review <task>": leggo i file e ti restituisco problemi, rischi e correzioni, **senza riscriverti il codice**.
 4. Spunta i checkpoint e passa al task successivo.
 
-## 7. Cosa manca (aggiornato all'01/12)
+## 7. Cosa manca (aggiornato al 22/12)
 
 In ordine di priorità. I dettagli stanno nei checkpoint delle milestone; qui solo l'elenco.
 
 ### 7.0 Nuove feature (pianificate il 26/11)
-~~M10 prezzi~~ → ~~M11 e M11.1 pagamenti (carta e PayPal)~~ → ~~M12 impianti sciistici~~ → **M13 funghi (la prossima)** → M14 riconoscimento con
-l'AI. Contratti e checkpoint nella sezione "Nuove feature" prima di §4; ognuna va integrata nell'app (M12–M16 del
-piano mobile) nello stesso giro, perché aggiunge rotte ed enum al contratto.
+~~M10 prezzi~~ → ~~M11 e M11.1 pagamenti (carta e PayPal)~~ → ~~M12 impianti sciistici~~ → ~~M13 funghi~~ → ~~M14 riconoscimento con
+l'AI~~ → ~~M15 meteo~~: tutte fatte e integrate nell'app (M12–M17 del piano mobile). Contratti e checkpoint nella
+sezione "Nuove feature" prima di §4.
 
-Da provare per M12: PayPal per gli skipass (dal vivo solo la carta), push e CI verde. Limiti noti: nessun avviso a chi ha
+Da provare per M12: PayPal per gli skipass (dal vivo solo la carta). Limiti noti: nessun avviso a chi ha
 lo skipass quando il gestore chiude; nessun rimborso se la chiusura capita a metà di uno skipass di più giorni.
 
 ### 7.1 Infrastruttura
@@ -2113,9 +2124,8 @@ lo skipass quando il gestore chiude; nessun rimborso se la chiusura capita a met
 
 ### 7.2 Review e verifiche
 1. Catena di review di §5 sul percorso A→B (non ancora lanciata).
-2. Checkpoint aperti che si chiudono dall'app:
-   - flusso completo da Android e iOS (M7);
-   - primo accesso Google dal vivo (M7.2.3).
+2. ~~Checkpoint aperti che si chiudono dall'app~~ (flusso completo di M7 e primo accesso Google): provati il 22/12.
+   Restano le push su iPhone (serve la chiave APNs).
 3. Percorso provato solo con il motore finto nei test: un test d'integrazione contro GraphHopper vero (container con
    un estratto minuscolo) se il percorso diventa centrale.
 
@@ -2129,8 +2139,8 @@ lo skipass quando il gestore chiude; nessun rimborso se la chiusura capita a met
 ### 7.4 Segnalati durante la riscrittura dei commenti (23/11, da valutare)
 1. ~~**`MediaService.deleteAllOf`:** oggetto cancellato prima del commit~~ **fatto il 30/11** (V21): gli oggetti si
    cancellano dopo il commit, con le chiavi in `media_object_deletions` e il nuovo tentativo di `MediaCleanupJob`.
-2. **Documentazione OpenAPI indietro rispetto al codice:** la `summary` di `MediaController.getAttachedMedia` cita
-   solo `TRAIL` e `HAZARD_REPORT` (accetta anche `REFUGE` e `USER`); la `@Schema` di `RouteResponse` parla ancora del
+2. **Documentazione OpenAPI indietro rispetto al codice:** la `summary` di `MediaController.getAttachedMedia` non
+   cita `USER` (`REFUGE` e `MUSHROOM_SPOT` aggiunti); la `@Schema` di `RouteResponse` parla ancora del
    vertice più vicino; la `summary` di un `@Operation` in `AuthController` cita un numero di ADR.
 3. **Metodi mai usati in produzione:** `RefugeRepository.findByManagerId` e `HazardReportRepository.findByStatus`
    (versione non paginata).

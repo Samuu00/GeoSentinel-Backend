@@ -1,6 +1,6 @@
 # ADR-0030: Riconoscimento dei funghi con un modello sul telefono
 
-- **Stato:** Proposto
+- **Stato:** Accettato
 - **Data:** 2026-12-08
 
 ## Contesto

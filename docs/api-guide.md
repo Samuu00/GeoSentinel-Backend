@@ -5,7 +5,7 @@ stanno nel contratto OpenAPI 3.1, [`openapi.json`](openapi.json), che fa fede. Q
 comportamenti che dallo schema non si capiscono.
 
 In sviluppo l'API risponde su `http://localhost:8080` (gli indirizzi per emulatore e telefono sono nel
-[README](../README.md)). Tutte le rotte iniziano con `/api/v1`.
+[runbook](operations.md#collegare-lapp-in-sviluppo)). Tutte le rotte iniziano con `/api/v1`.
 Si parla JSON UTF-8: date `YYYY-MM-DD` (`LocalDate`), istanti ISO-8601 in UTC (`Instant`), coordinate WGS 84
 nei campi `lat` e `lon`, percorsi GeoJSON in ordine `[lon, lat]`. Swagger UI è su `/swagger-ui.html`, ma solo
 con il profilo `local`.
@@ -94,13 +94,17 @@ sono chiuse e gli arriva un'email. Email sconosciuta o senza 2FA → 404; un `AD
 
 | Area | Rotte principali | Chi |
 |---|---|---|
-| Sentieri | `GET /trails?bbox=`, `/trails/nearby`, `/trails/{id}`; `POST`, `PUT /{id}`, `PATCH /{id}/status` | lettura pubblica, scrittura `PARK_MANAGER` |
+| Sentieri | `GET /trails?bbox=`, `/trails/nearby`, `/trails/{id}`, `/trails/route` ([percorso A→B](#percorso-ab)); `POST`, `PUT /{id}`, `PATCH /{id}/status` | lettura pubblica, scrittura `PARK_MANAGER` |
 | POI | `GET /pois/{id}`, `/pois/nearby`, `/pois/trail/{trailId}`; `POST` | lettura pubblica, scrittura `PARK_MANAGER` |
 | Segnalazioni | `POST /hazards`; `GET /hazards/{id}`, `/hazards/trail/{trailId}`, `/hazards/mine`, `/hazards/nearby`, `/hazards/pending`; `PATCH /{id}/status` | creazione `HIKER`, verifica e `/pending` `PARK_MANAGER` |
 | Rifugi | `GET /refuges/{id}`, `/nearby`, `/{id}/availability?guests=`; `POST`; `PATCH /{id}/capacity`, `PATCH /{id}/price` | lettura autenticata, scrittura del gestore del rifugio o `ADMIN` |
-| Prenotazioni | `POST /bookings`; `GET /bookings/my`, `/{id}`; `DELETE /{id}` | `HIKER`, solo le proprie |
+| Prenotazioni | `POST /bookings`; `GET /bookings/my`, `/{id}`; `POST /{id}/payment/checkout`, `/{id}/payment/sync`; `DELETE /{id}` | `HIKER`, solo le proprie |
 | Impianti sciistici | `GET /ski-resorts/nearby`, `/{id}`, `/{id}/availability?from=&to=&skiers=`; `PUT /{id}/settings`, `/{id}/override` (`If-Match`) | lettura pubblica, scrittura del gestore dell'impianto o `ADMIN` |
 | Skipass | `POST /ski-passes`; `GET /ski-passes/my`, `/{id}`; `POST /{id}/payment/checkout`, `/{id}/payment/sync`; `DELETE /{id}` | `HIKER`, solo i propri |
+| Funghi | `GET /mushrooms/species`, `/mushrooms/season?date=&altitude=` | lettura pubblica |
+| Posti dei funghi | `POST /mushroom-spots`; `GET /mushroom-spots/nearby`, `/mine`, `/{id}`, `/{id}/posts`; `PATCH /{id}/visibility`; `POST /{id}/hide`; `DELETE /{id}` | `HIKER`; `/hide` `PARK_MANAGER`; la cancellazione al proprietario o a un `ADMIN` |
+| Modello dei funghi | `GET /mushroom-models/current`; `POST /mushroom-models`, `PUT /{version}/active` | lettura autenticata, scrittura `ADMIN` |
+| Meteo | `GET /weather?lat=&lon=`, `/weather/trails/{trailId}` | lettura pubblica |
 | Ticket | `/maintenance-tickets` (creazione, ricerca, modifica, assegnazione, stati, per sentiero) | `PARK_MANAGER` |
 | SOS | `POST /sos`; `PUT /{id}/location`; `DELETE /{id}`; `GET /sos/active` | escursionista, sulla propria allerta |
 | SOS (soccorso) | `GET /sos`, `/sos/nearby`, `/sos/{id}`; `PATCH /{id}/dispatch`, `/{id}/resolve` | `RESCUE_OPERATOR` |
@@ -130,8 +134,46 @@ oggi si può annullare: prima del primo giorno, o il primo giorno se l'impianto 
 nel corpo di `SkiResortResponse`: l'ETag delle GET pubbliche è l'hash del corpo. `PUT /settings` sostituisce tutto: un
 campo assente si toglie.
 
+### Percorso A→B
+
+`GET /trails/route?fromLon=&fromLat=&toLon=&toLat=` dà il percorso a piedi sui soli sentieri del parco, senza strade ed
+evitando quelli `CLOSED`: `path`, `lengthM` e `trailIds` dei sentieri seguiti. 422 `no-route` se un punto è a più di 1 km
+da un sentiero o i due punti non sono collegati; 503 `routing-unavailable` se il motore non risponde. È `no-store` e senza
+ETag, perché contiene la posizione ([ADR-0028](adr/0028-percorso-con-graphhopper.md)).
+
+### Funghi
+
+**Catalogo e stagione.** `season` usa oggi (Europe/Rome) se manca `date`, e con `altitude` esclude le specie fuori dalla
+loro fascia. `edibility` e `lookalikeCodes` si mostrano solo insieme all'avviso di sicurezza.
+
+**Posti.** Un posto è privato o pubblico, e il gestore del parco può nascondere quelli pubblici. Se ne creano al massimo
+30 al giorno (429, anche cancellandone). La data non può essere futura e la specie deve essere del catalogo (422). Un
+posto che non si può vedere risponde 404. `/{id}/posts` è il diario del proprietario se il posto è privato o nascosto, il
+feed di tutti se è pubblico. Gli URL di foto, copertine e foto profilo degli autori sono firmati: si mette in cache per
+id, non per URL. Quando un posto torna privato i link già dati smettono di funzionare.
+
+**Modello di riconoscimento** ([ADR-0030](adr/0030-riconoscimento-dei-funghi.md)). L'inferenza gira sul telefono; la foto
+non si manda mai. `/mushroom-models/current` (404 se nessuna versione è attiva) restituisce `version`, `modelUrl` valido
+15 minuti, `sha256`, la preparazione dell'immagine in `input`, `threshold` e le `classes` **nell'ordine dell'uscita del
+modello**. L'app:
+1. scarica il file solo se cambia `version`, e lo usa solo se lo SHA-256 torna;
+2. sotto `threshold` risponde "non riconosciuto";
+3. non dice mai "commestibile". `danger` assente con `inCatalogue = false` vuol dire "pericolosità non valutata";
+4. mette in cima l'avviso se una specie mortale è tra le prime tre, anche sotto la soglia.
+
+### Meteo
+
+`/weather` dà l'ora in corso della cella più vicina entro 50 km, `/weather/trails/{trailId}` il rischio di oggi e domani
+(Europe/Rome): `LOW`, `MEDIUM` o `HIGH`, con `reasons` tra `THUNDERSTORM`, `WIND`, `SNOW` e `FROST`. 404 vuol dire che non
+ci sono dati più recenti di 6 ore: l'app non mostra niente, mai una previsione vecchia. `LOW` significa "nessun fenomeno
+rilevante previsto", **mai "sicuro"**. Va sempre citata la fonte: "Dati meteo: Open-Meteo.com (CC BY 4.0)". Soglie in
+[ADR-0031](adr/0031-meteo-e-rischio-sui-sentieri.md).
+
+### Risorse non visibili
+
 Una risorsa che non si può vedere risponde 404, non 403, così l'API non rivela che esiste. Vale per
-prenotazioni, SOS e media di altri utenti e per le segnalazioni rifiutate.
+prenotazioni, skipass, SOS e media di altri utenti, per i posti dei funghi privati o nascosti e per le segnalazioni
+rifiutate.
 
 ## Errori
 
@@ -166,6 +208,7 @@ inglese e possono cambiare. Gli errori di validazione aggiungono `errors[]`, con
 | `concurrent-modification` | 409 | `If-Match` con una versione vecchia: rileggere e riprovare |
 | `resource-busy` | 409 | Lock non ottenuto entro 3 s: riprovare dopo `Retry-After` |
 | `account-managed` | 409 | Cancellazione self-service di un account del personale |
+| `payment-expired` | 409 | Il tempo per pagare la prenotazione o lo skipass è finito |
 | `mfa-already-enabled` | 409 | Configurazione della 2FA quando è già attiva |
 | `business-rule` | 422 | Regola di dominio violata (email già registrata, date non valide, transizione di stato vietata, password attuale errata) |
 | `resort-closed` | 422 | In uno dei giorni dello skipass l'impianto non risulta aperto |
@@ -173,22 +216,25 @@ inglese e possono cambiare. Gli errori di validazione aggiungono `errors[]`, con
 | `age-requirement-not-met` | 422 | Età sotto la soglia in registrazione |
 | `birth-date-required` | 422 | Primo accesso con Google senza `birthDate` |
 | `invalid-reset-code` | 422 | Codice di reset sbagliato, scaduto, già usato o con i tentativi finiti |
+| `no-route` | 422 | Nessun percorso sui sentieri tra i due punti, o un punto a più di 1 km da un sentiero |
 | `media-quota-exceeded` | 422 | Quota di 1 GB superata |
+| `media-limit-reached` | 422 | Più di 50 foto di un utente sullo stesso posto dei funghi |
 | `media-unsupported-type` | 415 | Tipo diverso da JPEG, PNG, WebP |
 | `media-payload-too-large` | 413 | File oltre 10 MB |
 | `precondition-required` | 428 | Manca `Idempotency-Key` o `If-Match` dove è obbligatorio |
 | `rate-limit-exceeded` | 429 | Troppe richieste: aspettare `Retry-After` |
 | `storage-unavailable` | 503 | Object storage irraggiungibile: riprovare dopo `Retry-After` |
+| `payment-unavailable` | 503 | Stripe irraggiungibile: la prenotazione resta com'era, riprovare dopo `Retry-After` |
 | `identity-provider-unavailable` | 503 | Chiavi pubbliche di Google irraggiungibili: riprovare dopo `Retry-After` |
 | `routing-unavailable` | 503 | Motore del percorso A→B (GraphHopper) irraggiungibile: riprovare dopo `Retry-After` ([ADR-0028](adr/0028-percorso-con-graphhopper.md)) |
 | `internal-error` | 500 | Errore inatteso (segnalarlo con il `traceId`) |
 
 ## Retry e idempotenza
 
-Il client ritenta da solo soltanto `429`, `409 resource-busy` e `503 storage-unavailable`, aspettando almeno
-i secondi indicati in `Retry-After`. Gli altri 4xx non ha senso ripeterli identici.
+Il client ritenta da solo soltanto `429`, `409 resource-busy` e i `503` `storage-unavailable` e `payment-unavailable`,
+aspettando almeno i secondi indicati in `Retry-After`. Gli altri 4xx non ha senso ripeterli identici.
 
-L'header `Idempotency-Key` (un UUID) è obbligatorio su `createBooking` e facoltativo su `raiseSos`. La chiave
+L'header `Idempotency-Key` (un UUID) è obbligatorio su `createBooking` e `bookSkiPass`, facoltativo su `raiseSos`. La chiave
 si genera una volta per ogni azione dell'utente e si conserva finché l'azione non ha una risposta
 definitiva, anche se nel frattempo l'app viene chiusa. La prima richiesta riceve 201, un retry con la stessa
 chiave riceve 200 con la risorsa già creata.
@@ -220,8 +266,9 @@ Le risposte JSON sopra 1 KB arrivano compresse in gzip se la richiesta manda `Ac
 `GET /trails?bbox=minLon,minLat,maxLon,maxLat` restituisce fino a 200 sentieri che attraversano l'area, ognuno con
 un `path` semplificato (circa 5 m) che basta per disegnarlo; il percorso completo è in `GET /trails/{id}` (ADR-0020).
 
-Le GET pubbliche di `/trails` e `/pois` hanno un `ETag` debole e `Cache-Control: no-cache`: rimandando l'ETag
-in `If-None-Match` si riceve `304 Not Modified` senza body. Tutte le altre risposte sono `no-store`.
+Le GET pubbliche di `/trails`, `/pois`, `/ski-resorts`, `/mushrooms/species` e `/mushrooms/season` hanno un `ETag` debole e `Cache-Control: no-cache`: rimandando l'ETag
+in `If-None-Match` si riceve `304 Not Modified` senza body. Tutte le altre risposte sono `no-store`,
+comprese `/trails/route`, la disponibilità degli skipass e il meteo.
 
 I limiti sono 30 richieste al minuto per IP su login, registrazione e logout, 120 sul refresh e 60 per utente
 su tutto il resto; le richieste con un token rifiutato (401) hanno un limite di 60 al minuto per IP, oltre il
@@ -235,7 +282,7 @@ Le foto non passano dall'API: vanno direttamente allo storage. Tipi ammessi `ima
 
 1. `POST /media/upload-requests` con `originalFilename`, `contentType` e `sizeBytes` esatti e, facoltativi
    ma insieme, `entityType` (`TRAIL` solo `PARK_MANAGER`, `REFUGE` solo il suo gestore, `HAZARD_REPORT` solo chi
-   ha fatto la segnalazione, `USER` solo per sé)
+   ha fatto la segnalazione, `USER` solo per sé, `MUSHROOM_SPOT` chi vede il posto)
    ed `entityId`. Risposta 201: `mediaId`, `uploadUrl`, `formFields`, `expiresAt`.
 2. `POST` `multipart/form-data` verso `uploadUrl`, senza bearer token. Prima tutti i `formFields` così come
    sono (l'ordine non conta), poi la parte `file`, che deve essere l'ultima e avere lo stesso `Content-Type`. La richiesta deve

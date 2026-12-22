@@ -6,6 +6,9 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
 ## [Non rilasciato]
 
 ### Modificato
+- Documentazione allineata al codice (22/12): architettura, guida all'API, runbook, sicurezza e piano coprono anche
+  percorso A→B, pagamenti, impianti sciistici, funghi, modello di riconoscimento e meteo. Il collegamento dell'app in
+  sviluppo è nel runbook.
 - Posti dei funghi: un posto privato o nascosto dal gestore è il diario del proprietario e mostra solo i suoi post
   (`/posts`, copertina, `/media/{id}`, `/media/attached`). I post degli altri non si cancellano: tornano nel feed se il
   posto torna pubblico. Nessuna modifica allo schema né al contratto OpenAPI.
@@ -60,9 +63,11 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
   ha `pricePerNightCents`, `BookingResponse` ha `totalPriceCents` (prezzo × notti × ospiti, copiato alla
   prenotazione e mai ricalcolato), `GET /refuges/{id}/availability` accetta `guests` (1–20, default 1) e restituisce
   `guests` e `totalPriceCents`. Tutti i campi di prezzo sono `null` per i rifugi senza prezzo.
-- `GET /trails/route` (`findRoute`, ADR-0027): percorso a piedi più breve sui sentieri aperti tra due punti, con
-  `path` (semplificato a ~5 m), `lengthM` e `trailIds`; 422 `no-route` se un punto è a più di 50 km dai sentieri o
-  non sono collegati. La rete si prepara all'avvio.
+- `GET /trails/route` (`findRoute`, ADR-0028, che sostituisce la 0027): percorso a piedi tra due punti sui soli sentieri
+  del parco, calcolato da GraphHopper (servizio `graphhopper` nel compose, `ROUTING_URL`) sull'estratto OSM della
+  Calabria (`tools/routing/build_extract.sh`), evitando i sentieri `CLOSED`. Risposta con `path`, `lengthM` e
+  `trailIds`; 422 `no-route` se un punto è a più di 1 km da un sentiero o non c'è collegamento, 503
+  `routing-unavailable` se il motore non risponde.
 
 ### Corretto
 - Profilo `local` su un database vuoto: l'avvio falliva perché i seed si eseguono in ordine di nome e i rifugi avevano un
@@ -82,6 +87,7 @@ Le versioni non sono ancora taggate in git: i numeri raggruppano le milestone de
 - `User.passwordHash` mappato come colonna nullable, coerente con la migrazione V14 (account Google senza password).
 
 ### Rimosso
+- `CONTRIBUTING.md`, con i suoi riferimenti.
 - Lo stack per un server pubblico: il secondo file di compose con il reverse proxy TLS e i backup giornalieri, la sua
   configurazione, il profilo Spring dedicato e il suo test di integrazione. GeoSentinel è un progetto di tesi
   triennale e gira solo in locale; `Dockerfile`, `docker-compose.yml` e CI restano.
